@@ -38,6 +38,7 @@ socrates-confluence-engine/
 │   ├── Socrates_Investments_Playbook.docx   # original playbook
 │   ├── socrates_rules_spec.md               # mechanical spec v1.0 — source of truth
 │   ├── n8n-setup.md                         # import + credentials walkthrough
+│   ├── backtesting.md                       # how to run + read the backtest
 │   ├── architecture/
 │   │   └── n8n-workflow.md                  # node graph, schema, failure modes
 │   ├── decisions/
@@ -45,7 +46,8 @@ socrates-confluence-engine/
 │   └── transcripts/                         # source transcripts (00, 01, 02, 04, 05)
 ├── pine-scripts/
 │   ├── socrates_confluence_alert_engine_v1.pine       # FULL — needs NASDAQ + NYSE Arca data subs
-│   └── socrates_confluence_alert_engine_v1_lite.pine  # LITE — needs only CME Group bundle
+│   ├── socrates_confluence_alert_engine_v1_lite.pine  # LITE — needs only CME Group bundle
+│   └── socrates_confluence_backtest_v1.pine           # BACKTEST — strategy() version of Lite, no alerts
 ├── n8n-workflows/
 │   ├── socrates-alert-receiver.v1.json      # workflow export (credential-stripped)
 │   └── test-payload.json                    # smoke-test JSON for curl + Pine alert()
@@ -61,6 +63,7 @@ socrates-confluence-engine/
 |-----------|--------|-------|
 | Rules spec | v1.0 — complete | `docs/socrates_rules_spec.md` |
 | Pine Script | v1.0.2 — complete | Setups A, B, C, E. C-grade emitted for Supabase backtest corpus. Diagnostic table shows running A+/A/B/C counts. Setup D (VIX/NQ scalp) deferred to v1.1. **Two variants**: `_v1.pine` (Full — needs NASDAQ + NYSE Arca subs) and `_v1_lite.pine` (Lite — runs on CME Group bundle alone, drops SPY/NVDA/QQQ correlations for ~5–10% less precision). See [`docs/pine-script-variants.md`](docs/pine-script-variants.md) for switching. |
+| Backtest | v1.0.2-bt — built, not yet run | `pine-scripts/socrates_confluence_backtest_v1.pine`. Strategy version of Lite for TradingView's Strategy Tester; on-chart table gives win rate / avg R / profit factor per grade and setup. See [`docs/backtesting.md`](docs/backtesting.md). |
 | n8n workflow | v1 — JSON drafted | 11 nodes, exported to `n8n-workflows/`. Awaiting import + credentials + smoke test. See `docs/n8n-setup.md`. |
 | Supabase schema | applied | `socrates.alerts` + `socrates.release_calendar` live in LPI Website Storage. Migration committed at `supabase/migrations/0001_socrates_initial.sql`. |
 | Telegram bot | active | `LPI Socrates alerts bot` posts to `Socrates Signals` channel. Wiring to n8n happens via credential step. |
@@ -73,6 +76,7 @@ socrates-confluence-engine/
 - Volume veto: spec §10
 - Pine source (Full): [`pine-scripts/socrates_confluence_alert_engine_v1.pine`](pine-scripts/socrates_confluence_alert_engine_v1.pine)
 - Pine source (Lite): [`pine-scripts/socrates_confluence_alert_engine_v1_lite.pine`](pine-scripts/socrates_confluence_alert_engine_v1_lite.pine)
+- Backtest (strategy) source: [`pine-scripts/socrates_confluence_backtest_v1.pine`](pine-scripts/socrates_confluence_backtest_v1.pine) — how to run: [`docs/backtesting.md`](docs/backtesting.md)
 - Pine variants comparison + switching guide: [`docs/pine-script-variants.md`](docs/pine-script-variants.md)
 - n8n workflow architecture: [`docs/architecture/n8n-workflow.md`](docs/architecture/n8n-workflow.md)
 - n8n setup walkthrough: [`docs/n8n-setup.md`](docs/n8n-setup.md)

@@ -72,6 +72,14 @@ i_bt_tradeA      = input.bool(true, "A",  inline="gr", group=g_btG)
 i_bt_tradeB      = input.bool(true, "B",  inline="gr", group=g_btG)
 i_bt_tradeC      = input.bool(true, "C",  inline="gr", group=g_btG)
 i_bt_showTable   = input.bool(true, "Show 'Backtest by grade' table", group=g_btG)
+i_bt_showFunnel  = input.bool(true, "Show signal funnel table (which rule blocks signals)", group=g_btG)
+
+// ----- Rule experiments (backtest only — defaults reproduce the live spec) -----
+g_x = "Backtest — Rule experiments (defaults = live rules)"
+i_x_domMode  = input.string("Spec: 14-bar 60%", "Dominance rule", options=["Spec: 14-bar 60%", "Short window", "Shift only", "Off"], group=g_x, tooltip="Spec: the live rule. Short window: buyer/seller share of the last N bars' volume must reach the threshold. Shift only: the 14-bar share must have risen 2 bars in a row toward the trade. Off: volume size only.")
+i_x_domBars  = input.int(3, "Short window — bars", minval=1, maxval=14, group=g_x)
+i_x_domPct   = input.float(55.0, "Short window — min share (%)", minval=50, maxval=100, step=1.0, group=g_x)
+i_x_proxAtr  = input.float(0.0, "Proximity floor (x ATR14, 0 = ticks only)", minval=0.0, step=0.05, group=g_x, tooltip="When above 0, 'at the level' means within the larger of the tick setting and this multiple of the chart ATR. Applies to key levels, pivots and the Setup E retest.")
 
 // ============================================================================
 // SECTION 0 — INPUTS (all [BUILD DEFAULT] constants from spec)
@@ -228,7 +236,8 @@ dollarPerPoint = detectDollarPerPoint()
 
 // --- Asset-specific tick proximity --------------------------------------
 proxTicks    = activeAsset == "NQ" ? i_proxTicksNQ : activeAsset == "ES" ? i_proxTicksES : activeAsset == "GC" ? i_proxTicksGC : i_proxTicksNQ
-proxDistance = proxTicks * syminfo.mintick
+x_atr14 = ta.atr(14)
+proxDistance = math.max(proxTicks * syminfo.mintick, i_x_proxAtr * nz(x_atr14))   // BT: optional ATR floor
 
 // --- Time / session helpers (ET timezone) -------------------------------
 TZ = "America/New_York"
@@ -408,8 +417,18 @@ volPassesMin = volRatio >= i_volMinBarMult
 volVeto      = volRatio < i_volVetoMult and bullPct < 55 and bearPct < 55
 
 // Per-direction confirmation (used by all setups)
-volConfirmLong  = volPassesMin and bvbBullDom60 and (ta.rising(bullPct, 2) or bvbFlip)
-volConfirmShort = volPassesMin and bvbBearDom60 and (ta.rising(bearPct, 2) or bvbFlip)
+// BT: dominance part is switchable (i_x_domMode). "Spec" is identical to the live rule.
+x_risingBull = ta.rising(bullPct, 2)
+x_risingBear = ta.rising(bearPct, 2)
+x_sBull      = math.sum(bullBar, i_x_domBars)
+x_sBear      = math.sum(bearBar, i_x_domBars)
+x_sBullPct   = (x_sBull + x_sBear) > 0 ? x_sBull / (x_sBull + x_sBear) * 100.0 : 50.0
+x_sBearPct   = 100.0 - x_sBullPct
+x_specMode   = i_x_domMode == "Spec: 14-bar 60%"
+domOkLong    = x_specMode ? (bvbBullDom60 and (x_risingBull or bvbFlip)) : i_x_domMode == "Short window" ? x_sBullPct >= i_x_domPct : i_x_domMode == "Shift only" ? x_risingBull : true
+domOkShort   = x_specMode ? (bvbBearDom60 and (x_risingBear or bvbFlip)) : i_x_domMode == "Short window" ? x_sBearPct >= i_x_domPct : i_x_domMode == "Shift only" ? x_risingBear : true
+volConfirmLong  = volPassesMin and domOkLong
+volConfirmShort = volPassesMin and domOkShort
 
 
 // ============================================================================
@@ -643,7 +662,7 @@ setupC_pivotName   = ""
 setupC_pivotPrice  = 0.0
 float setupC_nextPivot = na
 
-pivotProxDist = i_pivotProxTicks * syminfo.mintick
+pivotProxDist = math.max(i_pivotProxTicks * syminfo.mintick, i_x_proxAtr * nz(x_atr14))   // BT: optional ATR floor
 
 // Long candidates: at pivot LOWS (price returning from above to test a prior low)
 // Short candidates: at pivot HIGHS (price returning from below to test a prior high)
@@ -709,7 +728,7 @@ if not na(pdh) and close > pdh + setupEBreakDist
 if not na(pdl) and close < pdl - setupEBreakDist
     pdlBrokenToday := true
 
-retestDist = i_setupERetestTicks * syminfo.mintick
+retestDist = math.max(i_setupERetestTicks * syminfo.mintick, i_x_proxAtr * nz(x_atr14))   // BT: optional ATR floor
 
 setupE_longFired  = false
 setupE_shortFired = false
@@ -1228,6 +1247,70 @@ if shouldFire and gradeAllowed and barstate.isconfirmed
 
 
 // ============================================================================
+// SECTION 17B — SIGNAL FUNNEL (diagnostic counters)
+// ============================================================================
+// Counts how many bars pass each rule in turn, so it is visible which rule
+// removes the signals. Read-only: it re-checks the engine's conditions and
+// changes nothing about when a signal fires.
+
+dg_longTagA  = false
+dg_shortTagA = false
+if array.size(levelArr) > 0
+    for i = 0 to array.size(levelArr) - 1
+        dgLvl = array.get(levelArr, i)
+        if not na(dgLvl.price)
+            if low <= dgLvl.price + proxDistance and low >= dgLvl.price - proxDistance and close > dgLvl.price
+                dg_longTagA := true
+            if high <= dgLvl.price + proxDistance and high >= dgLvl.price - proxDistance and close < dgLvl.price
+                dg_shortTagA := true
+
+dgPivL(float p) => not na(p) and low  <= p + pivotProxDist and low  >= p - pivotProxDist and close > p
+dgPivS(float p) => not na(p) and high <= p + pivotProxDist and high >= p - pivotProxDist and close < p
+
+// Stage 1 — price is at a level / zone / pivot (any setup's location rule)
+dg_locL = dg_longTagA  or (zoneTouchedThisBar and not zoneTouchedIsSupply) or dgPivL(pl4_last1) or dgPivL(pl1_last1)
+dg_locS = dg_shortTagA or (zoneTouchedThisBar and zoneTouchedIsSupply)     or dgPivS(ph4_last1) or dgPivS(ph1_last1)
+
+dg_dom1L = x_specMode ? bvbBullDom60 : domOkLong
+dg_dom1S = x_specMode ? bvbBearDom60 : domOkShort
+
+dg_s1 = dg_locL or dg_locS
+dg_s2 = (dg_locL and longRejection) or (dg_locS and shortRejection)
+dg_s3 = (dg_locL and longRejection and volPassesMin) or (dg_locS and shortRejection and volPassesMin)
+dg_s4 = (dg_locL and longRejection and volPassesMin and dg_dom1L) or (dg_locS and shortRejection and volPassesMin and dg_dom1S)
+dg_s5 = (dg_locL and longRejection and volConfirmLong) or (dg_locS and shortRejection and volConfirmShort)
+// What-ifs: all rules except one
+dg_noVol  = (dg_locL and longRejection and domOkLong) or (dg_locS and shortRejection and domOkShort)
+dg_noWick = (dg_locL and volConfirmLong) or (dg_locS and volConfirmShort)
+
+var dg_all = array.new_int(15, 0)
+var dg_rth = array.new_int(15, 0)
+
+dgAdd(int idx, bool cond) =>
+    if cond
+        array.set(dg_all, idx, array.get(dg_all, idx) + 1)
+        if inRthSession
+            array.set(dg_rth, idx, array.get(dg_rth, idx) + 1)
+
+if barstate.isconfirmed
+    dgAdd(0,  true)
+    dgAdd(1,  dg_s1)
+    dgAdd(2,  dg_s2)
+    dgAdd(3,  dg_s3)
+    dgAdd(4,  dg_s4)
+    dgAdd(5,  dg_s5)
+    dgAdd(6,  dg_noVol)
+    dgAdd(7,  dg_noWick)
+    dgAdd(8,  anyFired)
+    dgAdd(9,  anyFired and suppressReason == "volume_veto")
+    dgAdd(10, anyFired and suppressReason == "first_5_min_of_rth")
+    dgAdd(11, anyFired and suppressReason == "midday_zone")
+    dgAdd(12, anyFired and suppressReason == "direction_conflict")
+    dgAdd(13, anyFired and suppressReason == "cooldown")
+    dgAdd(14, shouldFire)
+
+
+// ============================================================================
 // SECTION 18 — VISUAL HELPERS
 // ============================================================================
 
@@ -1252,7 +1335,7 @@ var table btTbl = table.new(position.bottom_right, 6, 12, border_width=1)
 btCell(int col, int row, string txt, color bg) =>
     table.cell(btTbl, col, row, txt, text_color=color.white, bgcolor=bg, text_size=size.small)
 
-if barstate.islast and i_bt_showTable
+if (barstate.islast or barstate.islastconfirmedhistory) and i_bt_showTable
     hdrBg = color.new(color.gray, 40)
     btCell(0, 0, "Group",   hdrBg)
     btCell(1, 0, "Trades",  hdrBg)
@@ -1277,5 +1360,23 @@ if barstate.islast and i_bt_showTable
     skipTxt = "Not traded — in a trade: " + str.tostring(bt_skipBusy) + " · outside hours: " + str.tostring(bt_skipHours) + " · news: " + str.tostring(bt_skipNews) + " · bad stop: " + str.tostring(bt_skipStop) + " · no target: " + str.tostring(bt_skipTarget) + " · R:R: " + str.tostring(bt_skipRR)
     btCell(0, 10, skipTxt, color.new(color.gray, 60))
     table.merge_cells(btTbl, 0, 10, 5, 10)
+
+// Signal funnel table — bars remaining after each rule, all hours and RTH only.
+var table dgTbl = table.new(position.bottom_left, 3, 16, border_width=1)
+
+dgCell(int col, int row, string txt, color bg) =>
+    table.cell(dgTbl, col, row, txt, text_color=color.white, bgcolor=bg, text_size=size.small, text_halign=col == 0 ? text.align_left : text.align_right)
+
+if (barstate.islast or barstate.islastconfirmedhistory) and i_bt_showFunnel
+    dgHdr = color.new(color.gray, 40)
+    dgCell(0, 0, "Signal funnel (bars)", dgHdr)
+    dgCell(1, 0, "All hours", dgHdr)
+    dgCell(2, 0, "RTH", dgHdr)
+    dgNames = array.from("Bars tested", "1. At a level / zone / pivot", "2. + rejection wick", "3. + volume >= min x avg", "4. + dominance rule (level part)", "5. + full dominance rule (= setup fires)", "What-if: no volume-size rule", "What-if: no wick rule", "Setups fired (engine)", "  blocked: volume veto", "  blocked: first 5 min", "  blocked: midday", "  blocked: direction conflict", "  blocked: cooldown", "Alerts sent")
+    for i = 0 to 14
+        dgBg = i == 0 or i == 14 ? color.new(color.blue, 60) : i <= 5 ? color.new(color.gray, 75) : i <= 7 ? color.new(color.orange, 70) : color.new(color.gray, 85)
+        dgCell(0, i + 1, array.get(dgNames, i), dgBg)
+        dgCell(1, i + 1, str.tostring(array.get(dg_all, i)), dgBg)
+        dgCell(2, i + 1, str.tostring(array.get(dg_rth, i)), dgBg)
 
 // END OF FILE

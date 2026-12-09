@@ -1,0 +1,366 @@
+// ============================================================================
+//  SOCRATES VIDEO METHOD — BACKTEST STRATEGY — v0.1
+//  Pine Script v5
+//
+//  A fresh, simpler model of the method Socrates shows in his "My strategy"
+//  walkthrough video, built to be backtested. It is NOT the alert engine and
+//  sends no alerts.
+//
+//  The method, as modelled here (longs and shorts are exact mirrors):
+//    1. LINES   — 4-hour swing highs/lows. Pivots that land at the same price
+//                 are merged into one horizontal line; a line needs N touches.
+//    2. BREAK   — a 1-hour candle closes through a line.
+//    3. RETEST  — price comes back to the line and closes on the break side.
+//                 Break up + retest holds  = LONG.
+//                 Break down + retest fails = SHORT.
+//    4. CONFIRM — (index futures only) big tech stocks move with the trade and
+//                 VIX moves against it. Long: stocks buying, VIX falling.
+//                 Short: stocks selling, VIX rising.
+//
+//  Simplifications vs the video (see docs/backtesting.md):
+//    • Stock confirmation is "bar closed in the trade direction", not "stock
+//      is rejecting at its own level".
+//    • VIX confirmation is direction only, not "VIX at its own pivot".
+//
+//  All higher-timeframe values use the last CLOSED 4H / 1H bar, so the
+//  backtest does not peek ahead.
+//
+//  Run on: 5-minute chart of NQ1!, MNQ1!, ES1!, MES1!, GC1!, MGC1!.
+// ============================================================================
+
+//@version=5
+strategy(
+   title                   = "Socrates Video Method v0.1 (Backtest)",
+   shorttitle              = "SVM_bt",
+   overlay                 = true,
+   max_lines_count         = 200,
+   pyramiding              = 0,
+   initial_capital         = 50000,
+   default_qty_type        = strategy.fixed,
+   default_qty_value       = 1,
+   commission_type         = strategy.commission.cash_per_contract,
+   commission_value        = 2.25,
+   slippage                = 1,
+   process_orders_on_close = false,
+   calc_on_every_tick      = false
+   )
+
+// ----- Inputs -----
+g_l = "1. Pivot lines (4H)"
+i_pivN       = input.int(3,     "4H pivot strength (bars each side)", minval=1, group=g_l)
+i_clusterK   = input.float(0.25,"Merge pivots within (x 4H ATR)", minval=0.01, step=0.05, group=g_l)
+i_minTouches = input.int(2,     "Min touches for a line", minval=1, group=g_l)
+i_maxLevels  = input.int(40,    "Max lines tracked", minval=5, maxval=100, group=g_l)
+i_drawLines  = input.bool(true, "Draw the lines", group=g_l)
+
+g_e = "2. Break and retest (1H)"
+i_breakHours = input.int(24,    "Retest must come within (hours after break)", minval=1, group=g_e)
+i_retestK    = input.float(0.25,"Retest zone around the line (x 1H ATR)", minval=0.01, step=0.05, group=g_e)
+i_needBarDir = input.bool(true, "Retest bar must close in the trade direction", group=g_e)
+
+g_c = "3. Confirmation (stocks + VIX)"
+i_confMode   = input.string("AUTO", "Use confirmation", options=["AUTO", "On", "Off"], group=g_c, tooltip="AUTO = on for NQ/ES charts, off for everything else (gold has no stock/VIX link).")
+i_minStocks  = input.int(3, "Min stocks agreeing (of 5)", minval=0, maxval=5, group=g_c)
+i_s1         = input.symbol("BATS:NVDA",  "Stock 1", group=g_c)
+i_s2         = input.symbol("BATS:AAPL",  "Stock 2", group=g_c)
+i_s3         = input.symbol("BATS:TSLA",  "Stock 3", group=g_c)
+i_s4         = input.symbol("BATS:GOOGL", "Stock 4", group=g_c)
+i_s5         = input.symbol("BATS:MSFT",  "Stock 5", group=g_c)
+i_useVix     = input.bool(true, "Require VIX moving against the trade", group=g_c)
+i_symVix     = input.symbol("TVC:VIX", "VIX symbol", group=g_c)
+i_vixBars    = input.int(3, "VIX direction lookback (bars)", minval=1, group=g_c)
+
+g_t = "4. Trade model"
+i_dirMode    = input.string("Both", "Directions", options=["Both", "Long only", "Short only"], group=g_t)
+i_trendMode  = input.string("Off", "Trend filter", options=["Off", "Daily", "4H", "Daily + 4H"], group=g_t, tooltip="Longs only when the last closed bar is above its EMA on the chosen timeframe(s); shorts only when below.")
+i_trendLen   = input.int(20, "Trend EMA length", minval=2, group=g_t)
+i_contracts  = input.int(1, "Contracts per trade", minval=1, group=g_t)
+i_stopK      = input.float(0.25,"Stop buffer beyond the line (x 1H ATR)", minval=0.0, step=0.05, group=g_t)
+i_minRR      = input.float(1.5, "Target line must be at least (R) away", minval=0.25, step=0.25, group=g_t)
+i_fallbackR  = input.float(2.0, "Target if no line qualifies (R)", minval=0.5, step=0.25, group=g_t)
+i_entryEndHr = input.int(15, "Last entry hour ET",   minval=0, maxval=23, group=g_t)
+i_entryEndMn = input.int(30, "Last entry minute ET", minval=0, maxval=59, group=g_t)
+i_flatHr     = input.int(15, "Flat-by hour ET",      minval=0, maxval=23, group=g_t)
+i_flatMn     = input.int(55, "Flat-by minute ET",    minval=0, maxval=59, group=g_t)
+i_showTables = input.bool(true, "Show result tables", group=g_t)
+
+// ----- Time (ET) -----
+TZ = "America/New_York"
+etMOD        = hour(time, TZ) * 60 + minute(time, TZ)
+inEntryHours = etMOD >= (9 * 60 + 30) and etMOD < (i_entryEndHr * 60 + i_entryEndMn)
+inFlatWindow = etMOD >= (i_flatHr * 60 + i_flatMn) and etMOD < (17 * 60)
+
+// ----- Higher-timeframe data (last CLOSED bar only) -----
+[ph4, pl4, atr4] = request.security(syminfo.tickerid, "240", [ta.pivothigh(high, i_pivN, i_pivN)[1], ta.pivotlow(low, i_pivN, i_pivN)[1], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
+[h1c, h1cPrev, atr1] = request.security(syminfo.tickerid, "60", [close[1], close[2], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
+[dC, dE]   = request.security(syminfo.tickerid, "D",   [close[1], ta.ema(close, i_trendLen)[1]], lookahead=barmerge.lookahead_on)
+[h4C, h4E] = request.security(syminfo.tickerid, "240", [close[1], ta.ema(close, i_trendLen)[1]], lookahead=barmerge.lookahead_on)
+useD  = i_trendMode == "Daily" or i_trendMode == "Daily + 4H"
+use4  = i_trendMode == "4H"    or i_trendMode == "Daily + 4H"
+trendLongOk  = (not useD or dC > dE) and (not use4 or h4C > h4E)
+trendShortOk = (not useD or dC < dE) and (not use4 or h4C < h4E)
+new4 = ta.change(time("240")) != 0
+new1 = ta.change(time("60")) != 0
+
+// ----- Line storage -----
+var lvP    = array.new_float(0)   // price
+var lvT    = array.new_int(0)     // touches
+var lvDir  = array.new_int(0)     // 0 = no live break, 1 = broken up, -1 = broken down
+var lvBrk  = array.new_int(0)     // time of the break
+var lvUsed = array.new_bool(0)    // already traded since this break
+
+addPivot(float p, float tol) =>
+    int found = -1
+    if array.size(lvP) > 0
+        for i = 0 to array.size(lvP) - 1
+            if found == -1 and math.abs(array.get(lvP, i) - p) <= tol
+                found := i
+    if found >= 0
+        t = array.get(lvT, found)
+        array.set(lvP, found, (array.get(lvP, found) * t + p) / (t + 1))
+        array.set(lvT, found, t + 1)
+    else
+        array.push(lvP, p)
+        array.push(lvT, 1)
+        array.push(lvDir, 0)
+        array.push(lvBrk, 0)
+        array.push(lvUsed, false)
+        if array.size(lvP) > i_maxLevels
+            array.shift(lvP)
+            array.shift(lvT)
+            array.shift(lvDir)
+            array.shift(lvBrk)
+            array.shift(lvUsed)
+    found
+
+if new4 and not na(atr4)
+    if not na(ph4)
+        addPivot(ph4, i_clusterK * atr4)
+    if not na(pl4)
+        addPivot(pl4, i_clusterK * atr4)
+
+// ----- Step 2: 1H close through a line -----
+var int cntBreaks = 0
+if new1 and not na(h1c) and not na(h1cPrev) and array.size(lvP) > 0
+    for i = 0 to array.size(lvP) - 1
+        if array.get(lvT, i) >= i_minTouches
+            L = array.get(lvP, i)
+            if h1cPrev <= L and h1c > L
+                array.set(lvDir, i, 1)
+                array.set(lvBrk, i, time)
+                array.set(lvUsed, i, false)
+                cntBreaks += 1
+            else if h1cPrev >= L and h1c < L
+                array.set(lvDir, i, -1)
+                array.set(lvBrk, i, time)
+                array.set(lvUsed, i, false)
+                cntBreaks += 1
+
+// ----- Step 4 data: stocks + VIX -----
+stockDir(simple string sym) =>
+    [so, sc, sc1] = request.security(sym, timeframe.period, [open, close, close[1]], lookahead=barmerge.lookahead_off)
+    sc > so and sc > sc1 ? 1 : sc < so and sc < sc1 ? -1 : 0
+
+d1 = stockDir(i_s1)
+d2 = stockDir(i_s2)
+d3 = stockDir(i_s3)
+d4 = stockDir(i_s4)
+d5 = stockDir(i_s5)
+stocksUp = (d1 == 1 ? 1 : 0) + (d2 == 1 ? 1 : 0) + (d3 == 1 ? 1 : 0) + (d4 == 1 ? 1 : 0) + (d5 == 1 ? 1 : 0)
+stocksDn = (d1 == -1 ? 1 : 0) + (d2 == -1 ? 1 : 0) + (d3 == -1 ? 1 : 0) + (d4 == -1 ? 1 : 0) + (d5 == -1 ? 1 : 0)
+
+vixC  = request.security(i_symVix, timeframe.period, close, lookahead=barmerge.lookahead_off)
+vixUp = vixC > vixC[i_vixBars]
+vixDn = vixC < vixC[i_vixBars]
+
+isIndex = str.contains(syminfo.ticker, "NQ") or str.contains(syminfo.ticker, "ES")
+confOn  = i_confMode == "On" or (i_confMode == "AUTO" and isIndex)
+
+// ----- Step 3: retest of a broken line -----
+int   sigDir = 0
+float sigL   = na
+int   sigIdx = -1
+windowMs = i_breakHours * 3600000
+tol = i_retestK * nz(atr1)
+
+if array.size(lvP) > 0 and not na(atr1)
+    for i = 0 to array.size(lvP) - 1
+        d = array.get(lvDir, i)
+        if d != 0
+            if time - array.get(lvBrk, i) > windowMs
+                array.set(lvDir, i, 0)
+            else if not array.get(lvUsed, i) and array.get(lvT, i) >= i_minTouches
+                L = array.get(lvP, i)
+                longOk  = d == 1  and low  <= L + tol and close > L and (not i_needBarDir or close > open)
+                shortOk = d == -1 and high >= L - tol and close < L and (not i_needBarDir or close < open)
+                if (longOk or shortOk) and (sigIdx == -1 or math.abs(close - L) < math.abs(close - sigL))
+                    sigDir := longOk ? 1 : -1
+                    sigL   := L
+                    sigIdx := i
+
+stocksOk = sigDir == 1 ? stocksUp >= i_minStocks : sigDir == -1 ? stocksDn >= i_minStocks : false
+vixOk    = not i_useVix or (sigDir == 1 ? vixDn : sigDir == -1 ? vixUp : false)
+confOk   = not confOn or (stocksOk and vixOk)
+trendOk  = sigDir == 1 ? trendLongOk : sigDir == -1 ? trendShortOk : false
+dirOk    = i_dirMode == "Both" or (i_dirMode == "Long only" and sigDir == 1) or (i_dirMode == "Short only" and sigDir == -1)
+
+// ----- Result bookkeeping -----
+// Index: 0 All | 1 Long | 2 Short
+var st_n  = array.new_int(3, 0)
+var st_w  = array.new_int(3, 0)
+var st_r  = array.new_float(3, 0.0)
+var st_gw = array.new_float(3, 0.0)
+var st_gl = array.new_float(3, 0.0)
+var int   closedSeen  = 0
+var float openRiskUSD = na
+var bool  openIsLong  = true
+
+stRecord(int idx, float pnl, float r) =>
+    array.set(st_n, idx, array.get(st_n, idx) + 1)
+    if pnl > 0
+        array.set(st_w,  idx, array.get(st_w, idx) + 1)
+        array.set(st_gw, idx, array.get(st_gw, idx) + pnl)
+    else
+        array.set(st_gl, idx, array.get(st_gl, idx) - pnl)
+    if not na(r)
+        array.set(st_r, idx, array.get(st_r, idx) + r)
+
+if strategy.closedtrades > closedSeen
+    for i = closedSeen to strategy.closedtrades - 1
+        pnl = strategy.closedtrades.profit(i)
+        r   = openRiskUSD > 0 ? pnl / openRiskUSD : na
+        stRecord(0, pnl, r)
+        stRecord(openIsLong ? 1 : 2, pnl, r)
+    closedSeen := strategy.closedtrades
+
+// ----- Funnel counters: [0] long, [1] short -----
+var fRetest = array.new_int(2, 0)
+var fStocks = array.new_int(2, 0)
+var fConf   = array.new_int(2, 0)
+var fHours  = array.new_int(2, 0)
+var fFree   = array.new_int(2, 0)
+var fTaken  = array.new_int(2, 0)
+
+bump(array<int> a, int k) =>
+    array.set(a, k, array.get(a, k) + 1)
+
+// ----- Flat by end of day -----
+if strategy.position_size != 0 and inFlatWindow
+    strategy.close_all(comment="EOD flat")
+
+// ----- Entries (market, fills next bar open) -----
+if sigDir != 0 and barstate.isconfirmed
+    k = sigDir == 1 ? 0 : 1
+    bump(fRetest, k)
+    if not confOn or stocksOk
+        bump(fStocks, k)
+        if confOk
+            bump(fConf, k)
+            if inEntryHours and dirOk and trendOk
+                bump(fHours, k)
+                if strategy.position_size == 0 and strategy.opentrades == 0
+                    bump(fFree, k)
+                    isLong = sigDir == 1
+                    stopPx = isLong ? math.min(sigL, low) - i_stopK * atr1 : math.max(sigL, high) + i_stopK * atr1
+                    risk   = isLong ? close - stopPx : stopPx - close
+                    if risk > 0
+                        // Target: nearest qualified line at least i_minRR x risk away
+                        float tgt = na
+                        for i = 0 to array.size(lvP) - 1
+                            if array.get(lvT, i) >= i_minTouches
+                                L = array.get(lvP, i)
+                                if isLong and L - close >= i_minRR * risk and (na(tgt) or L < tgt)
+                                    tgt := L
+                                if not isLong and close - L >= i_minRR * risk and (na(tgt) or L > tgt)
+                                    tgt := L
+                        if na(tgt)
+                            tgt := isLong ? close + i_fallbackR * risk : close - i_fallbackR * risk
+                        id = (isLong ? "L" : "S") + str.tostring(bar_index)
+                        strategy.entry(id, isLong ? strategy.long : strategy.short, qty=i_contracts)
+                        strategy.exit("X" + id, from_entry=id, stop=stopPx, limit=tgt)
+                        array.set(lvUsed, sigIdx, true)
+                        openRiskUSD := risk * syminfo.pointvalue * i_contracts
+                        openIsLong  := isLong
+                        bump(fTaken, k)
+
+// ----- Visuals -----
+plotshape(sigDir == 1 and confOk,  title="Long retest signal",  style=shape.triangleup,   location=location.belowbar, color=color.new(color.lime, 0), size=size.tiny)
+plotshape(sigDir == -1 and confOk, title="Short retest signal", style=shape.triangledown, location=location.abovebar, color=color.new(color.red, 0),  size=size.tiny)
+
+var drawn = array.new_line(0)
+lastBar = barstate.islast or barstate.islastconfirmedhistory
+
+if lastBar and i_drawLines
+    if array.size(drawn) > 0
+        for i = 0 to array.size(drawn) - 1
+            line.delete(array.get(drawn, i))
+        array.clear(drawn)
+    if array.size(lvP) > 0
+        for i = 0 to array.size(lvP) - 1
+            t = array.get(lvT, i)
+            if t >= i_minTouches
+                d = array.get(lvDir, i)
+                c = d == 1 ? color.new(color.lime, 20) : d == -1 ? color.new(color.red, 20) : color.new(color.orange, 40)
+                array.push(drawn, line.new(bar_index - 1, array.get(lvP, i), bar_index, array.get(lvP, i), extend=extend.both, color=c, width=t >= 3 ? 2 : 1))
+
+var table resTbl = table.new(position.bottom_right, 6, 4, border_width=1)
+var table funTbl = table.new(position.bottom_left, 3, 9, border_width=1)
+
+rc(table t, int col, int row, string txt, color bg) =>
+    table.cell(t, col, row, txt, text_color=color.white, bgcolor=bg, text_size=size.small)
+
+if lastBar and i_showTables
+    hb = color.new(color.gray, 40)
+    rc(resTbl, 0, 0, "Group", hb)
+    rc(resTbl, 1, 0, "Trades", hb)
+    rc(resTbl, 2, 0, "Win %", hb)
+    rc(resTbl, 3, 0, "Avg R", hb)
+    rc(resTbl, 4, 0, "PF", hb)
+    rc(resTbl, 5, 0, "Net $", hb)
+    names = array.from("All trades", "Longs", "Shorts")
+    for i = 0 to 2
+        n  = array.get(st_n, i)
+        gw = array.get(st_gw, i)
+        gl = array.get(st_gl, i)
+        bg = i == 0 ? color.new(color.blue, 60) : color.new(color.gray, 75)
+        rc(resTbl, 0, i + 1, array.get(names, i), bg)
+        rc(resTbl, 1, i + 1, str.tostring(n), bg)
+        rc(resTbl, 2, i + 1, n > 0 ? str.tostring(100.0 * array.get(st_w, i) / n, "#.#") + "%" : "-", bg)
+        rc(resTbl, 3, i + 1, n > 0 ? str.tostring(array.get(st_r, i) / n, "#.##") : "-", bg)
+        rc(resTbl, 4, i + 1, gl > 0 ? str.tostring(gw / gl, "#.##") : gw > 0 ? "no losses" : "-", bg)
+        rc(resTbl, 5, i + 1, n > 0 ? str.tostring(gw - gl, "#,###") : "-", bg)
+
+    int nQual = 0
+    if array.size(lvP) > 0
+        for i = 0 to array.size(lvP) - 1
+            if array.get(lvT, i) >= i_minTouches
+                nQual += 1
+    fb = color.new(color.gray, 80)
+    rc(funTbl, 0, 0, "Funnel", hb)
+    rc(funTbl, 1, 0, "Long", hb)
+    rc(funTbl, 2, 0, "Short", hb)
+    rc(funTbl, 0, 1, "Lines now / 1H breaks so far", fb)
+    rc(funTbl, 1, 1, str.tostring(nQual), fb)
+    rc(funTbl, 2, 1, str.tostring(cntBreaks), fb)
+    rc(funTbl, 0, 2, "1. Retest bars", fb)
+    rc(funTbl, 1, 2, str.tostring(array.get(fRetest, 0)), fb)
+    rc(funTbl, 2, 2, str.tostring(array.get(fRetest, 1)), fb)
+    rc(funTbl, 0, 3, "2. + stocks agree", fb)
+    rc(funTbl, 1, 3, str.tostring(array.get(fStocks, 0)), fb)
+    rc(funTbl, 2, 3, str.tostring(array.get(fStocks, 1)), fb)
+    rc(funTbl, 0, 4, "3. + VIX agrees", fb)
+    rc(funTbl, 1, 4, str.tostring(array.get(fConf, 0)), fb)
+    rc(funTbl, 2, 4, str.tostring(array.get(fConf, 1)), fb)
+    rc(funTbl, 0, 5, "4. + entry hours and trend", fb)
+    rc(funTbl, 1, 5, str.tostring(array.get(fHours, 0)), fb)
+    rc(funTbl, 2, 5, str.tostring(array.get(fHours, 1)), fb)
+    rc(funTbl, 0, 6, "5. + not already in a trade", fb)
+    rc(funTbl, 1, 6, str.tostring(array.get(fFree, 0)), fb)
+    rc(funTbl, 2, 6, str.tostring(array.get(fFree, 1)), fb)
+    rc(funTbl, 0, 7, "Trades entered", color.new(color.blue, 60))
+    rc(funTbl, 1, 7, str.tostring(array.get(fTaken, 0)), color.new(color.blue, 60))
+    rc(funTbl, 2, 7, str.tostring(array.get(fTaken, 1)), color.new(color.blue, 60))
+    rc(funTbl, 0, 8, "Confirmation: " + (confOn ? "ON" : "OFF") + "  |  Trend filter: " + i_trendMode, fb)
+    table.merge_cells(funTbl, 0, 8, 2, 8)
+
+// END OF FILE

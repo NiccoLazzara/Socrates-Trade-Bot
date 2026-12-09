@@ -28,7 +28,7 @@ Gold has no big-tech check, so on gold B + volume = A+.
 
 1. Open a 5-minute chart of NQ1!, MNQ1!, ES1!, GC1! or MGC1!.
 2. Pine Editor → paste the file → Save → Add to chart.
-3. Create an alert: Condition = `SLA_v1`, "Any alert() function call". Webhook URL = the same n8n URL the alert engine uses. Leave the message box as it is.
+3. Create an alert: Condition = `SLA_v1`, then "Any alert() function call" at the top of the operator dropdown below it. Notifications → Webhook URL = the n8n address with `?token=` and the secret (see [n8n-setup.md](n8n-setup.md)). Leave the message box as it is.
 4. Repeat step 3 on each chart you want alerts from.
 
 The payload uses schema 1.0 with `setup_type` "F", so the existing n8n workflow, Supabase table and Telegram format take it with no changes. The stop and targets in the message are reference points (just past the level and wick; the next two levels), not instructions.
@@ -40,7 +40,9 @@ The payload uses schema 1.0 with `setup_type` "F", so the existing n8n workflow,
 - **Bars between alerts in the same direction** (default 6 = 30 minutes on a 5-minute chart).
 - **Status table position** if it overlaps another indicator.
 
-## Not tested
+## Status (9 December 2026)
 
-- No alert has been sent through n8n from this indicator yet.
-- Running it alongside the Confluence Alert Engine on the same chart sends both sets of alerts.
+- Alerts are live on NQ1! and GC1!, 5-minute. They expire 8 January 2027 and need renewing then.
+- A test payload went through n8n, Supabase and Telegram successfully.
+- Not yet seen: a real alert firing from TradingView on its own.
+- Running it alongside the Confluence Alert Engine on the same chart sends both sets of alerts. The engine has no alert set up at present.

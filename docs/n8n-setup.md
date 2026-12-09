@@ -11,7 +11,8 @@ See `docs/architecture/n8n-workflow.md` for the full node graph and design ratio
 ## Prerequisites
 
 - n8n cloud instance: `lpinvestments.app.n8n.cloud` (you have access)
-- Supabase project: `LPI Website Storage` (ref `rotfkasubwpgzlqmlclt`), `socrates` schema already migrated
+- Supabase project: `LPI Software` (ref `yrjxafiqsydkkpehyzec`), `socrates` schema already migrated. (The earlier `LPI Website Storage` project, ref `rotfkasubwpgzlqmlclt`, no longer exists.)
+- TradingView account with 2-factor authentication turned on. TradingView refuses webhooks without it.
 - Telegram bot token (post-revoke fresh token) for `LPI Socrates alerts bot`
 - Telegram channel chat_id: `-1003961335144` (Socrates Signals)
 - A random ~32-char string to use as the webhook shared secret
@@ -58,31 +59,45 @@ If your n8n plan doesn't have a Variables panel, you can hardcode them in the **
 
 ## 4. Create the Postgres credential (Supabase)
 
-In Supabase dashboard → `LPI Website Storage` → top of page click **Connect** → **Direct** tab → scroll to the **SHARED POOLER** (Session pooler, IPv4-compatible) section:
+The workflow signs in as its own database user, `n8n_socrates`, not as the main `postgres` user. That user can read and write `socrates.alerts` and read `socrates.release_calendar`, and nothing else. Its password is separate from the main database password, so setting or changing it does not affect anything else that uses the LPI Software database.
 
 ```
-Host:      aws-1-us-east-1.pooler.supabase.com   ← shard number varies, use what your Connect modal shows
+Host:      aws-1-us-east-1.pooler.supabase.com
 Port:      5432
 Database:  postgres
-User:      postgres.rotfkasubwpgzlqmlclt
-Password:  <your Supabase DB password — see "Finding the password" below>
+User:      n8n_socrates.yrjxafiqsydkkpehyzec
+Password:  <the n8n_socrates password>
 SSL:       Require
 ```
 
-> **Pooler hostname varies.** Supabase assigns each project to a pooler shard (`aws-0-...`, `aws-1-...`, etc.). Use the exact host string from your Connect modal — don't copy from this doc verbatim.
+### Setting or changing the password
 
-### Finding the password
+Run this in the Supabase SQL editor for LPI Software, then enter the same password in the n8n credential:
 
-The Connect modal shows `[YOUR-PASSWORD]` as a literal placeholder, not the actual password. To get it:
+```sql
+alter role n8n_socrates with password 'YOUR-PASSWORD-HERE';
+```
 
-1. **Check first** (avoids breaking anything): your password manager / saved notes / `.env` file in the LPI Website Storage app codebase
-2. **Reset as last resort**: Supabase dashboard → Project Settings → (in newer UI: somewhere under Database / Connect) → Reset database password. ⚠️ This breaks any other service currently connected to LPI Website Storage with the old password until you update those too.
+If part of the line is highlighted, the button reads "Run selected" and only runs the highlighted part. Click an empty area first.
+
+### Recreating the user from scratch
+
+```sql
+create role n8n_socrates login noinherit;
+grant usage on schema socrates to n8n_socrates;
+grant select, insert, update on socrates.alerts to n8n_socrates;
+grant select on socrates.release_calendar to n8n_socrates;
+create policy n8n_socrates_all on socrates.alerts for all to n8n_socrates using (true) with check (true);
+create policy n8n_socrates_read on socrates.release_calendar for select to n8n_socrates using (true);
+```
+
+Both tables have row-level security on, so the two policies are required.
 
 In n8n:
 
 1. Open the **Upsert into socrates.alerts** node
 2. Under **Credential for Postgres account**, click **Create New**
-3. Name it: `Supabase — LPI Website Storage`
+3. Name it: `Supabase - LPI Software (socrates)`
 4. Fill in the connection details above
 5. Click **Save** — n8n tests the connection. Should say "Connection successful."
 6. Open the **Check release window**, **Mark delivered_to_telegram**, and **Mark release_window_check (suppressed)** nodes — assign the same credential (the dropdown should now list it).
@@ -114,10 +129,10 @@ In n8n:
 
 ## 7. Wire up TradingView
 
-In your TradingView chart with the Socrates Confluence Alert Engine v1.0.1 loaded:
+In your TradingView chart with the indicator loaded (the Confluence Alert Engine, or Socrates Levels + Alerts):
 
 1. Right-click chart → **Add alert** (or the bell icon top right)
-2. **Condition**: `SCAE_v1.0.1` → **Any alert() function call**
+2. **Condition**: pick the indicator (`SCAE_v1_lite` or `SLA_v1`) in the first dropdown. **Any alert() function call** is at the top of the operator dropdown below it (the one that starts on "Crossing").
 3. **Message** field: leave blank (Pine emits the JSON via `alert()`, this field is ignored)
 4. **Notifications tab** → enable **Webhook URL**, paste:
    ```
@@ -129,6 +144,21 @@ In your TradingView chart with the Socrates Confluence Alert Engine v1.0.1 loade
 ---
 
 ## 8. Smoke test
+
+### Quickest — send the test file
+
+```powershell
+$s = Read-Host "Paste secret"; Invoke-RestMethod -Method Post -Uri ("https://lpinvestments.app.n8n.cloud/webhook/socrates/alert?token=" + $s.Trim()) -ContentType 'application/json' -InFile 'n8n-workflows	est-payload-levels.json'
+```
+
+It prints `Workflow was started` as soon as n8n receives it, whether or not the rest succeeds. Check the workflow's **Executions** tab for a green row. The workflow ignores a repeat of the same `alert_id`, so delete the test row (or change the id in the file) before sending it again:
+
+```sql
+delete from socrates.alerts where alert_id like '%_TEST%';
+```
+
+A failed run can be re-sent from the Executions tab with **Retry execution**, without the secret.
+
 
 ### Option A — fire a real test alert from Pine
 

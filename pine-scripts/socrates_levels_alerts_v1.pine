@@ -1,0 +1,361 @@
+// ============================================================================
+//  SOCRATES LEVELS + ALERTS — v1.0
+//  Pine Script v5 — indicator (draws levels, sends alerts, places no trades)
+//
+//  A decision-support tool, not a trading system. It marks the levels
+//  Socrates trades from and tells you when price is turning at one while
+//  the correlated market confirms. YOU decide whether to take the trade.
+//
+//  Backtests of taking every one of these signals mechanically lose money
+//  over 14 years (see docs/backtest-results.md). Treat an alert as "look at
+//  the chart now", never as "enter now".
+//
+//  What it draws:
+//    • Daily open, previous-day high/low, Monday high/low, weekly open,
+//      previous-week high/low
+//    • Multi-touch 4-hour lines drawn on candle bodies (his "blue lines")
+//
+//  When it alerts (longs and shorts are mirrors):
+//    1. Price comes into a level and turns on this chart's timeframe.
+//    2. Grade depends on what confirms:
+//         C  = the turn only (logged, not sent to Telegram)
+//         B  = + VIX (NQ/ES) or the dollar (gold) turning the other way
+//         A  = + one more: big tech agreeing, or volume on the trade side
+//         A+ = + all of the above
+//
+//  Alert payload: same JSON schema (1.0) as the Confluence Alert Engine, so
+//  the existing n8n → Supabase → Telegram pipeline accepts it unchanged.
+//  setup_type is "F" (level fade).
+//
+//  Run on: 5-minute chart of NQ1!, MNQ1!, ES1!, MES1!, GC1!, MGC1!.
+// ============================================================================
+
+//@version=5
+indicator("Socrates Levels + Alerts v1.0", shorttitle="SLA_v1", overlay=true, max_lines_count=200, max_labels_count=200)
+
+// ----- Inputs -----
+g_l = "1. Levels"
+i_useDOpen   = input.bool(true, "Daily open", group=g_l)
+i_usePD      = input.bool(true, "Previous-day high / low", group=g_l)
+i_useMon     = input.bool(true, "Monday high / low", group=g_l)
+i_useWOpen   = input.bool(true, "Weekly open", group=g_l)
+i_usePW      = input.bool(true, "Previous-week high / low", group=g_l)
+i_useLines   = input.bool(true, "4H body lines (multi-touch)", group=g_l)
+i_pivN       = input.int(3,     "4H pivot strength (bars each side)", minval=1, group=g_l)
+i_clusterK   = input.float(0.25,"Merge 4H pivots within (x 4H ATR)", minval=0.01, step=0.05, group=g_l)
+i_minTouches = input.int(2,     "Min touches for a 4H line", minval=1, group=g_l)
+i_maxLevels  = input.int(40,    "Max 4H lines tracked", minval=5, maxval=100, group=g_l)
+i_showLabels = input.bool(true, "Label the levels", group=g_l)
+i_colKey     = input.color(color.new(color.aqua, 20),   "Key level colour", group=g_l)
+i_colLine    = input.color(color.new(color.blue, 10),   "4H line colour", group=g_l)
+
+g_s = "2. Turn at a level"
+i_tolK       = input.float(0.10, "Touch zone around a level (x 1H ATR)", minval=0.01, step=0.01, group=g_s)
+i_overK      = input.float(0.20, "Max poke through the level (x 1H ATR)", minval=0.0, step=0.05, group=g_s)
+i_touchBars  = input.int(3,  "Touch must be within last (bars)", minval=1, group=g_s)
+i_apprBars   = input.int(6,  "Approach check: bars back", minval=2, group=g_s)
+
+g_c = "3. Confirmation"
+i_symVix     = input.symbol("TVC:VIX", "VIX symbol (NQ/ES charts)", group=g_c)
+i_symDxy     = input.symbol("TVC:DXY", "Dollar symbol (gold charts)", group=g_c)
+i_xBars      = input.int(2, "Turn lookback (bars)", minval=1, group=g_c)
+i_minStocks  = input.int(3, "Stocks agreeing (of 5) to count", minval=1, maxval=5, group=g_c)
+i_s1         = input.symbol("BATS:NVDA",  "Stock 1", group=g_c)
+i_s2         = input.symbol("BATS:AAPL",  "Stock 2", group=g_c)
+i_s3         = input.symbol("BATS:TSLA",  "Stock 3", group=g_c)
+i_s4         = input.symbol("BATS:GOOGL", "Stock 4", group=g_c)
+i_s5         = input.symbol("BATS:MSFT",  "Stock 5", group=g_c)
+i_volBars    = input.int(3, "Volume share lookback (bars)", minval=1, group=g_c)
+i_volPct     = input.float(55.0, "Volume share on the trade side to count (%)", minval=50, maxval=100, group=g_c)
+
+g_a = "4. Alerts"
+i_minGrade   = input.string("C", "Lowest grade to send", options=["C", "B", "A", "A+"], group=g_a, tooltip="C alerts are stored by n8n but not pushed to Telegram.")
+i_hoursMode  = input.string("9:30-12:00 ET", "Alert hours", options=["9:30-12:00 ET", "9:30-16:00 ET", "All hours"], group=g_a)
+i_cooldown   = input.int(6, "Bars between alerts in the same direction", minval=0, group=g_a)
+i_stopBufK   = input.float(0.05, "Suggested stop: buffer beyond level/wick (x 1H ATR)", minval=0.0, step=0.01, group=g_a)
+i_showTable  = input.bool(true, "Show status table", group=g_a)
+i_tblPos     = input.string("Bottom right", "Status table position", options=["Bottom right", "Bottom left", "Top right", "Top left"], group=g_a)
+
+// ----- Time (ET) -----
+TZ = "America/New_York"
+etMOD = hour(time, TZ) * 60 + minute(time, TZ)
+inPrimary = etMOD >= 570 and etMOD < 720
+inRTH     = etMOD >= 570 and etMOD < 960
+hoursOk   = i_hoursMode == "All hours" or (i_hoursMode == "9:30-16:00 ET" and inRTH) or (i_hoursMode == "9:30-12:00 ET" and inPrimary)
+
+// ----- Higher-timeframe data (closed bars only) -----
+f_monday() =>
+    nw = ta.change(time("W")) != 0
+    [ta.valuewhen(nw, high, 0)[1], ta.valuewhen(nw, low, 0)[1]]
+
+[dOpen, pdH, pdL] = request.security(syminfo.tickerid, "D", [open, high[1], low[1]], lookahead=barmerge.lookahead_on)
+[monH, monL]      = request.security(syminfo.tickerid, "D", f_monday(), lookahead=barmerge.lookahead_on)
+[wOpen, pwH, pwL] = request.security(syminfo.tickerid, "W", [open, high[1], low[1]], lookahead=barmerge.lookahead_on)
+[ph4, pl4, atr4]  = request.security(syminfo.tickerid, "240", [ta.pivothigh(math.max(open, close), i_pivN, i_pivN)[1], ta.pivotlow(math.min(open, close), i_pivN, i_pivN)[1], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
+atr1              = request.security(syminfo.tickerid, "60", ta.atr(14)[1], lookahead=barmerge.lookahead_on)
+new4 = ta.change(time("240")) != 0
+
+// ----- 4H body lines -----
+var lvP = array.new_float(0)
+var lvT = array.new_int(0)
+
+addPivot(float p, float tol) =>
+    int found = -1
+    if array.size(lvP) > 0
+        for i = 0 to array.size(lvP) - 1
+            if found == -1 and math.abs(array.get(lvP, i) - p) <= tol
+                found := i
+    if found >= 0
+        t = array.get(lvT, found)
+        array.set(lvP, found, (array.get(lvP, found) * t + p) / (t + 1))
+        array.set(lvT, found, t + 1)
+    else
+        array.push(lvP, p)
+        array.push(lvT, 1)
+        if array.size(lvP) > i_maxLevels
+            array.shift(lvP)
+            array.shift(lvT)
+    found
+
+if new4 and not na(atr4)
+    if not na(ph4)
+        addPivot(ph4, i_clusterK * atr4)
+    if not na(pl4)
+        addPivot(pl4, i_clusterK * atr4)
+
+// ----- All active levels this bar (price + name) -----
+lv   = array.new_float(0)
+lvNm = array.new_string(0)
+addLv(float p, string nm) =>
+    if not na(p)
+        array.push(lv, p)
+        array.push(lvNm, nm)
+
+if i_useDOpen
+    addLv(dOpen, "daily_open")
+if i_usePD
+    addLv(pdH, "prev_day_high")
+    addLv(pdL, "prev_day_low")
+if i_useMon
+    addLv(monH, "monday_high")
+    addLv(monL, "monday_low")
+if i_useWOpen
+    addLv(wOpen, "weekly_open")
+if i_usePW
+    addLv(pwH, "prev_week_high")
+    addLv(pwL, "prev_week_low")
+nKey = array.size(lv)
+if i_useLines and array.size(lvP) > 0
+    for i = 0 to array.size(lvP) - 1
+        if array.get(lvT, i) >= i_minTouches
+            addLv(array.get(lvP, i), "4h_line_" + str.tostring(array.get(lvT, i)) + "_touches")
+
+// ----- Turn at a level -----
+tol  = i_tolK  * nz(atr1)
+over = i_overK * nz(atr1)
+hiN  = ta.highest(high, i_touchBars)
+loN  = ta.lowest(low, i_touchBars)
+turnDn = close < open and close < close[1]
+turnUp = close > open and close > close[1]
+
+int    sigDir = 0
+float  sigL   = na
+string sigNm  = ""
+float  nearL  = na
+string nearNm = ""
+if not na(atr1) and array.size(lv) > 0
+    for i = 0 to array.size(lv) - 1
+        L = array.get(lv, i)
+        if na(nearL) or math.abs(close - L) < math.abs(close - nearL)
+            nearL  := L
+            nearNm := array.get(lvNm, i)
+        shortOk = turnDn and close[i_apprBars] < L - tol and hiN >= L - tol and hiN <= L + over and close < L
+        longOk  = turnUp and close[i_apprBars] > L + tol and loN <= L + tol and loN >= L - over and close > L
+        if (shortOk or longOk) and (na(sigL) or math.abs(close - L) < math.abs(close - sigL))
+            sigDir := longOk ? 1 : -1
+            sigL   := L
+            sigNm  := array.get(lvNm, i)
+
+// ----- Confirmation -----
+isIndex = str.contains(syminfo.ticker, "NQ") or str.contains(syminfo.ticker, "ES")
+isGold  = str.contains(syminfo.ticker, "GC")
+hasX    = isIndex or isGold
+xSym    = isGold ? i_symDxy : i_symVix
+xName   = isGold ? "dxy" : "vix"
+
+xC  = request.security(xSym, timeframe.period, close, lookahead=barmerge.lookahead_off)
+xUp = xC > xC[1] and xC > xC[i_xBars]
+xDn = xC < xC[1] and xC < xC[i_xBars]
+// VIX and the dollar are both inverse: up = short, down = long.
+xOk = hasX and (sigDir == -1 ? xUp : sigDir == 1 ? xDn : false)
+
+stockDir(simple string sym) =>
+    [so, sc, sc1] = request.security(sym, timeframe.period, [open, close, close[1]], lookahead=barmerge.lookahead_off)
+    sc > so and sc > sc1 ? 1 : sc < so and sc < sc1 ? -1 : 0
+
+d1 = stockDir(i_s1)
+d2 = stockDir(i_s2)
+d3 = stockDir(i_s3)
+d4 = stockDir(i_s4)
+d5 = stockDir(i_s5)
+stocksUp = (d1 == 1 ? 1 : 0) + (d2 == 1 ? 1 : 0) + (d3 == 1 ? 1 : 0) + (d4 == 1 ? 1 : 0) + (d5 == 1 ? 1 : 0)
+stocksDn = (d1 == -1 ? 1 : 0) + (d2 == -1 ? 1 : 0) + (d3 == -1 ? 1 : 0) + (d4 == -1 ? 1 : 0) + (d5 == -1 ? 1 : 0)
+stocksOk = isIndex and (sigDir == 1 ? stocksUp >= i_minStocks : sigDir == -1 ? stocksDn >= i_minStocks : false)
+
+upVol   = math.sum(close > open ? volume : 0.0, i_volBars)
+allVol  = math.sum(volume, i_volBars)
+bullPct = allVol > 0 ? 100.0 * upVol / allVol : 50.0
+bearPct = 100.0 - bullPct
+volOk   = sigDir == 1 ? bullPct >= i_volPct : sigDir == -1 ? bearPct >= i_volPct : false
+volRatio = volume / ta.sma(volume, 20)
+volFlip  = (bullPct >= 50) != (bullPct[i_volBars] >= 50)
+
+// ----- Grade -----
+// Extras available: stocks (index charts only) and volume.
+extras    = (stocksOk ? 1 : 0) + (volOk ? 1 : 0)
+maxExtras = isIndex ? 2 : 1
+string grade = "C"
+if xOk
+    grade := extras >= maxExtras ? "A+" : extras >= 1 ? "A" : "B"
+gradeRank(string g) => g == "A+" ? 3 : g == "A" ? 2 : g == "B" ? 1 : 0
+gradePts = (xOk ? 1.0 : 0.0) + extras
+
+// ----- Suggested stop and targets (for reference only) -----
+isLong = sigDir == 1
+stopPx = isLong ? math.min(sigL, loN) - i_stopBufK * nz(atr1) : math.max(sigL, hiN) + i_stopBufK * nz(atr1)
+float t1 = na
+float t2 = na
+if sigDir != 0 and array.size(lv) > 0
+    for i = 0 to array.size(lv) - 1
+        L = array.get(lv, i)
+        ahead = isLong ? L - close : close - L
+        if ahead >= i_tolK * atr1
+            d1x = na(t1) ? na : (isLong ? t1 - close : close - t1)
+            if na(t1) or ahead < d1x
+                t2 := t1
+                t1 := L
+            else
+                d2x = na(t2) ? na : (isLong ? t2 - close : close - t2)
+                if na(t2) or ahead < d2x
+                    t2 := L
+stopPts = math.abs(close - stopPx)
+
+// ----- Fire -----
+var int lastLong  = na
+var int lastShort = na
+coolOk = sigDir == 1 ? (na(lastLong) or bar_index - lastLong > i_cooldown) : sigDir == -1 ? (na(lastShort) or bar_index - lastShort > i_cooldown) : false
+fire = sigDir != 0 and barstate.isconfirmed and hoursOk and coolOk and gradeRank(grade) >= gradeRank(i_minGrade)
+
+fmtStr(string s) => "\"" + s + "\""
+fmtPx(float x)   => na(x) ? "null" : str.tostring(x, format.mintick)
+fmt2(float x)    => na(x) ? "null" : str.tostring(x, "#.##")
+fmtBool(bool b)  => b ? "true" : "false"
+
+if fire
+    if sigDir == 1
+        lastLong := bar_index
+    else
+        lastShort := bar_index
+    ts_utc = str.format_time(time, "yyyy-MM-dd'T'HH:mm:ss'Z'", "UTC")
+    ts_et  = str.format_time(time, "yyyy-MM-dd'T'HH:mm:ssXXX", TZ)
+    dir    = isLong ? "long" : "short"
+    conf   = "[" + fmtStr(sigNm)
+    if xOk
+        conf += "," + fmtStr(xName + (isLong ? "_falling" : "_rising"))
+    if stocksOk
+        conf += "," + fmtStr("big_tech_agrees")
+    if volOk
+        conf += "," + fmtStr("volume_on_trade_side")
+    if inPrimary
+        conf += "," + fmtStr("primary_window")
+    conf += "]"
+    corr = "{" + (hasX ? fmtStr(xName) + ":{\"aligned\":" + fmtBool(xOk) + "}" : "") + (isIndex ? ",\"stocks\":{\"aligned\":" + fmtBool(stocksOk) + ",\"up\":" + str.tostring(stocksUp) + ",\"down\":" + str.tostring(stocksDn) + "}" : "") + "}"
+    s = "{"
+    s += "\"schema_version\":\"1.0\","
+    s += "\"alert_id\":" + fmtStr("evt_" + ts_utc + "_" + syminfo.ticker + "_" + timeframe.period + "_F") + ","
+    s += "\"timestamp_utc\":" + fmtStr(ts_utc) + ","
+    s += "\"timestamp_et\":" + fmtStr(ts_et) + ","
+    s += "\"symbol\":" + fmtStr(syminfo.ticker) + ","
+    s += "\"timeframe\":" + fmtStr(timeframe.period) + ","
+    s += "\"setup_type\":\"F\","
+    s += "\"setup_name\":\"Level fade - your call\","
+    s += "\"grade\":" + fmtStr(grade) + ","
+    s += "\"grade_points\":" + fmt2(gradePts) + ","
+    s += "\"direction\":" + fmtStr(dir) + ","
+    s += "\"price\":" + fmtPx(close) + ","
+    s += "\"stop_price\":" + fmtPx(stopPx) + ","
+    s += "\"stop_distance_points\":" + fmtPx(stopPts) + ","
+    s += "\"stop_distance_dollars_per_contract\":" + fmt2(stopPts * syminfo.pointvalue) + ","
+    s += "\"target_1\":" + fmtPx(t1) + ","
+    s += "\"target_2\":" + fmtPx(t2) + ","
+    s += "\"target_1_dollars_per_contract\":" + fmt2(na(t1) ? na : math.abs(t1 - close) * syminfo.pointvalue) + ","
+    s += "\"level\":{\"type\":" + fmtStr(sigNm) + ",\"price\":" + fmtPx(sigL) + ",\"freshness_bars\":0},"
+    s += "\"volume\":{\"bull_pct\":" + str.tostring(math.round(bullPct)) + ",\"bear_pct\":" + str.tostring(math.round(bearPct)) + ",\"bar_volume_vs_20avg\":" + fmt2(volRatio) + ",\"flip_detected\":" + fmtBool(volFlip) + "},"
+    s += "\"confluences\":" + conf + ","
+    s += "\"correlation_check\":" + corr + ","
+    s += "\"session\":{\"window\":" + fmtStr(inPrimary ? "primary" : inRTH ? "rth_other" : "overnight") + ",\"ict_zone\":\"\",\"is_friday_pm\":" + fmtBool(dayofweek(time, TZ) == dayofweek.friday and etMOD >= 720) + ",\"in_release_window\":false},"
+    s += "\"playbook_checklist\":{\"at_key_level\":true,\"correlated_market_confirms\":" + fmtBool(xOk) + ",\"volume_confirms\":" + fmtBool(volOk) + "},"
+    s += "\"notes\":\"Decision-support alert. Mechanical backtests of this signal lose money; check the chart before acting.\""
+    s += "}"
+    alert(s, alert.freq_once_per_bar_close)
+
+// ----- Visuals -----
+colG = grade == "A+" ? color.lime : grade == "A" ? color.aqua : grade == "B" ? color.silver : color.new(color.gray, 40)
+plotshape(fire and sigDir == 1,  title="Long alert",  style=shape.triangleup,   location=location.belowbar, color=colG, size=size.small, text="L")
+plotshape(fire and sigDir == -1, title="Short alert", style=shape.triangledown, location=location.abovebar, color=colG, size=size.small, text="S")
+
+var drawnL = array.new_line(0)
+var drawnT = array.new_label(0)
+lastBar = barstate.islast or barstate.islastconfirmedhistory
+
+prettyNm(string nm) =>
+    str.replace_all(nm, "_", " ")
+
+if lastBar
+    if array.size(drawnL) > 0
+        for i = 0 to array.size(drawnL) - 1
+            line.delete(array.get(drawnL, i))
+        array.clear(drawnL)
+    if array.size(drawnT) > 0
+        for i = 0 to array.size(drawnT) - 1
+            label.delete(array.get(drawnT, i))
+        array.clear(drawnT)
+    if array.size(lv) > 0
+        for i = 0 to array.size(lv) - 1
+            isKey = i < nKey
+            c = isKey ? i_colKey : i_colLine
+            p = array.get(lv, i)
+            array.push(drawnL, line.new(bar_index - 1, p, bar_index, p, extend=extend.both, color=c, width=isKey ? 1 : 2, style=isKey ? line.style_dashed : line.style_solid))
+            if i_showLabels
+                array.push(drawnT, label.new(bar_index + 8, p, prettyNm(array.get(lvNm, i)), style=label.style_label_left, color=color.new(color.black, 100), textcolor=c, size=size.small))
+
+tblPos = i_tblPos == "Bottom left" ? position.bottom_left : i_tblPos == "Top right" ? position.top_right : i_tblPos == "Top left" ? position.top_left : position.bottom_right
+var table tbl = table.new(tblPos, 2, 8, border_width=1)
+cell(int col, int row, string txt, color bg) =>
+    table.cell(tbl, col, row, txt, text_color=color.white, bgcolor=bg, text_size=size.small)
+
+if lastBar and i_showTable
+    hb = color.new(color.gray, 40)
+    fb = color.new(color.gray, 80)
+    gn = color.new(color.green, 55)
+    rd = color.new(color.red, 55)
+    distAtr = na(nearL) or na(atr1) or atr1 == 0 ? na : math.abs(close - nearL) / atr1
+    atLvl = not na(distAtr) and distAtr <= i_tolK
+    cell(0, 0, "Socrates levels", hb)
+    cell(1, 0, isGold ? "Gold" : isIndex ? "Index" : "Other", hb)
+    cell(0, 1, "Nearest level", fb)
+    cell(1, 1, na(nearL) ? "-" : prettyNm(nearNm) + "  " + str.tostring(nearL, format.mintick), atLvl ? color.new(color.orange, 40) : fb)
+    cell(0, 2, "Distance", fb)
+    cell(1, 2, na(nearL) ? "-" : str.tostring(math.abs(close - nearL), format.mintick) + (atLvl ? "  AT LEVEL" : ""), atLvl ? color.new(color.orange, 40) : fb)
+    cell(0, 3, isGold ? "Dollar" : "VIX", fb)
+    cell(1, 3, not hasX ? "n/a" : xUp ? "rising (favours shorts)" : xDn ? "falling (favours longs)" : "flat", xUp ? rd : xDn ? gn : fb)
+    cell(0, 4, "Big tech (5)", fb)
+    cell(1, 4, isIndex ? str.tostring(stocksUp) + " up / " + str.tostring(stocksDn) + " down" : "n/a", not isIndex ? fb : stocksUp >= i_minStocks ? gn : stocksDn >= i_minStocks ? rd : fb)
+    cell(0, 5, "Volume (" + str.tostring(i_volBars) + " bars)", fb)
+    cell(1, 5, str.tostring(math.round(bullPct)) + "% buy / " + str.tostring(math.round(bearPct)) + "% sell", bullPct >= i_volPct ? gn : bearPct >= i_volPct ? rd : fb)
+    cell(0, 7, "Levels drawn", fb)
+    cell(1, 7, str.tostring(nKey) + " key + " + str.tostring(array.size(lv) - nKey) + " 4H lines", fb)
+    cell(0, 6, "This bar", fb)
+    cell(1, 6, sigDir == 0 ? "no turn at a level" : (sigDir == 1 ? "LONG turn" : "SHORT turn") + " · grade " + grade + (hoursOk ? "" : " · outside alert hours"), sigDir == 1 ? gn : sigDir == -1 ? rd : fb)
+
+// END OF FILE

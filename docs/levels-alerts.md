@@ -1,0 +1,46 @@
+# Levels + alerts tool
+
+`pine-scripts/socrates_levels_alerts_v1.pine` — an indicator, not a strategy. It places no trades.
+
+**What it is for:** it marks the levels Socrates trades from and pings you when price turns at one while VIX (NQ/ES) or the dollar (gold) confirms. You look at the chart and decide.
+
+**What it is not:** a signal to follow blindly. Taking every one of these signals mechanically lost money over 14 years in every version tested (see [backtest-results.md](backtest-results.md)).
+
+## What you see on the chart
+
+- **Dashed lines:** daily open, previous-day high/low, Monday high/low, weekly open, previous-week high/low.
+- **Solid lines:** 4-hour lines drawn on candle bodies with at least 2 touches.
+- **Triangles marked L or S:** a turn at a level that met the alert rules. Lime = A+, aqua = A, silver = B, grey = C.
+- **Status table:** nearest level and distance, whether VIX/dollar is rising or falling, how many of the 5 big tech stocks are up or down, buy/sell volume share, and what the current bar is doing.
+
+## Grades
+
+| Grade | Means | Telegram |
+|---|---|---|
+| C | Turn at a level, VIX/dollar not confirming | Stored only |
+| B | + VIX/dollar turning the other way | Silent message |
+| A | + one more (big tech agreeing, or volume on the trade side) | Message |
+| A+ | + everything available | Message |
+
+Gold has no big-tech check, so on gold B + volume = A+.
+
+## Setup
+
+1. Open a 5-minute chart of NQ1!, MNQ1!, ES1!, GC1! or MGC1!.
+2. Pine Editor → paste the file → Save → Add to chart.
+3. Create an alert: Condition = `SLA_v1`, "Any alert() function call". Webhook URL = the same n8n URL the alert engine uses. Leave the message box as it is.
+4. Repeat step 3 on each chart you want alerts from.
+
+The payload uses schema 1.0 with `setup_type` "F", so the existing n8n workflow, Supabase table and Telegram format take it with no changes. The stop and targets in the message are reference points (just past the level and wick; the next two levels), not instructions.
+
+## Settings worth knowing
+
+- **Lowest grade to send** (default C). Set to B to stop logging unconfirmed turns.
+- **Alert hours** (default 9:30–12:00 ET, his trading window).
+- **Bars between alerts in the same direction** (default 6 = 30 minutes on a 5-minute chart).
+- **Status table position** if it overlaps another indicator.
+
+## Not tested
+
+- No alert has been sent through n8n from this indicator yet.
+- Running it alongside the Confluence Alert Engine on the same chart sends both sets of alerts.

@@ -24,6 +24,18 @@
 
 Gold has no big-tech check, so on gold B + volume = A+.
 
+## Three kinds of message
+
+| Message | When it fires | What it carries |
+|---|---|---|
+| **Heads-up** (setup H) | The moment price touches a level, during the candle. At most once per level per 6 bars. Sent silently. | Level and current price only. No entry, stop or target. |
+| **Early wick** (setup W) | A candle touches the level and closes back off it with a wick at least half the candle long, whatever its colour. Fires at that candle's close. | Entry, stop, target, grade. |
+| **Full turn** (setup F) | A whole candle closes in the trade's direction beyond the previous close, after a touch in the last 3 bars. | Entry, stop, target, grade. |
+
+On the chart a small circle marked "w" is an early wick; a triangle is a full turn. Each kind has its own 6-bar cooldown, so an early wick can be followed by a full turn. Heads-ups and early wicks can be switched off in the indicator settings. Heads-ups are stored in `socrates.alerts` with `setup_type = 'H'` and a placeholder grade of B; exclude them when counting trades.
+
+Early wick and heads-up were added on 9 December 2026 and have no live track record. The review tool includes early-wick setups (Signal filter) so they can be judged on past data.
+
 ## Setup
 
 1. Open a 5-minute chart of NQ1!, MNQ1!, ES1!, GC1! or MGC1!.

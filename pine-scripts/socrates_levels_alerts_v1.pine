@@ -22,6 +22,14 @@
 //         B  = + VIX (NQ/ES) or the dollar (gold) turning the other way
 //         A  = + one more: big tech agreeing, or volume on the trade side
 //         A+ = + all of the above
+//    Two entry signals, same grading:
+//      F = full turn: a candle closes back off the level, in the trade's
+//          direction and beyond the previous close (slower, more proof).
+//      W = rejection wick: a candle touches the level and closes back off
+//          it with a long wick, whatever its colour (earlier, less proof).
+//    Plus a HEADS-UP (H) the moment price touches a level, sent during the
+//    candle. It carries no entry: it means "open the chart now".
+//
 //    A confirmation only counts while that market is trading. Overnight the
 //    stock market is closed, so the best possible grade is A (VIX + volume);
 //    while VIX is closed too, every alert is a C.
@@ -75,6 +83,10 @@ g_a = "4. Alerts"
 i_minGrade   = input.string("C", "Lowest grade to send", options=["C", "B", "A", "A+"], group=g_a, tooltip="C alerts are stored by n8n but not pushed to Telegram.")
 i_hoursMode  = input.string("9:30-12:00 ET", "Alert hours", options=["9:30-12:00 ET", "9:30-16:00 ET", "All hours"], group=g_a)
 i_cooldown   = input.int(6, "Bars between alerts in the same direction", minval=0, group=g_a)
+i_useWick    = input.bool(true, "Early signal: rejection wick at a level", group=g_a)
+i_wickPct    = input.float(50.0, "Rejection wick: at least this % of the candle", minval=10, maxval=95, group=g_a)
+i_headsUp    = input.bool(true, "Heads-up the moment price touches a level", group=g_a)
+i_huCool     = input.int(6, "Heads-up: bars before repeating the same level", minval=0, group=g_a)
 i_stopBufK   = input.float(0.05, "Suggested stop: buffer beyond level/wick (x 1H ATR)", minval=0.0, step=0.01, group=g_a)
 i_showTable  = input.bool(true, "Show status table", group=g_a)
 i_tblPos     = input.string("Bottom right", "Status table position", options=["Bottom right", "Bottom left", "Top right", "Top left"], group=g_a)
@@ -161,9 +173,19 @@ loN  = ta.lowest(low, i_touchBars)
 turnDn = close < open and close < close[1]
 turnUp = close > open and close > close[1]
 
+barRange = high - low
+wickUp = barRange > 0 and 100.0 * (math.min(open, close) - low) / barRange >= i_wickPct
+wickDn = barRange > 0 and 100.0 * (high - math.max(open, close)) / barRange >= i_wickPct
+
 int    sigDir = 0
 float  sigL   = na
 string sigNm  = ""
+int    wDir   = 0
+float  wL     = na
+string wNm    = ""
+int    huDir  = 0
+float  huL    = na
+string huNm   = ""
 float  nearL  = na
 string nearNm = ""
 if not na(atr1) and array.size(lv) > 0
@@ -178,6 +200,28 @@ if not na(atr1) and array.size(lv) > 0
             sigDir := longOk ? 1 : -1
             sigL   := L
             sigNm  := array.get(lvNm, i)
+        // rejection wick: this candle itself touched the level and closed back off it
+        wShort = i_useWick and wickDn and close[i_apprBars] < L - tol and high >= L - tol and high <= L + over and close < L
+        wLong  = i_useWick and wickUp and close[i_apprBars] > L + tol and low <= L + tol and low >= L - over and close > L
+        if (wShort or wLong) and (na(wL) or math.abs(close - L) < math.abs(close - wL))
+            wDir := wLong ? 1 : -1
+            wL   := L
+            wNm  := array.get(lvNm, i)
+        // heads-up: price has arrived at the level (checked on every tick)
+        huShort = close[i_apprBars] < L - tol and high >= L - tol and close <= L + over
+        huLong  = close[i_apprBars] > L + tol and low <= L + tol and close >= L - over
+        if (huShort or huLong) and (na(huL) or math.abs(close - L) < math.abs(close - huL))
+            huDir := huLong ? 1 : -1
+            huL   := L
+            huNm  := array.get(lvNm, i)
+
+// One entry signal per bar: the full turn wins; otherwise the wick.
+string sigType = sigDir != 0 ? "F" : ""
+if sigDir == 0 and wDir != 0
+    sigDir  := wDir
+    sigL    := wL
+    sigNm   := wNm
+    sigType := "W"
 
 // ----- Confirmation -----
 isIndex = str.contains(syminfo.ticker, "NQ") or str.contains(syminfo.ticker, "ES")
@@ -250,9 +294,14 @@ if sigDir != 0 and array.size(lv) > 0
 stopPts = math.abs(close - stopPx)
 
 // ----- Fire -----
-var int lastLong  = na
-var int lastShort = na
-coolOk = sigDir == 1 ? (na(lastLong) or bar_index - lastLong > i_cooldown) : sigDir == -1 ? (na(lastShort) or bar_index - lastShort > i_cooldown) : false
+// Each signal type keeps its own cooldown, so an early wick does not block
+// the slower full-turn confirmation that may follow it.
+var int lastLong   = na
+var int lastShort  = na
+var int lastLongW  = na
+var int lastShortW = na
+lastSame = sigType == "W" ? (sigDir == 1 ? lastLongW : lastShortW) : (sigDir == 1 ? lastLong : lastShort)
+coolOk = sigDir != 0 and (na(lastSame) or bar_index - lastSame > i_cooldown)
 fire = sigDir != 0 and barstate.isconfirmed and hoursOk and coolOk and gradeRank(grade) >= gradeRank(i_minGrade)
 
 fmtStr(string s) => "\"" + s + "\""
@@ -261,10 +310,16 @@ fmt2(float x)    => na(x) ? "null" : str.tostring(x, "#.##")
 fmtBool(bool b)  => b ? "true" : "false"
 
 if fire
-    if sigDir == 1
-        lastLong := bar_index
+    if sigType == "W"
+        if sigDir == 1
+            lastLongW := bar_index
+        else
+            lastShortW := bar_index
     else
-        lastShort := bar_index
+        if sigDir == 1
+            lastLong := bar_index
+        else
+            lastShort := bar_index
     ts_utc = str.format_time(time, "yyyy-MM-dd'T'HH:mm:ss'Z'", "UTC")
     ts_et  = str.format_time(time, "yyyy-MM-dd'T'HH:mm:ssXXX", TZ)
     dir    = isLong ? "long" : "short"
@@ -281,13 +336,13 @@ if fire
     corr = "{" + (hasX ? fmtStr(xName) + ":{\"aligned\":" + fmtBool(xOk) + "}" : "") + (isIndex ? ",\"stocks\":{\"aligned\":" + fmtBool(stocksOk) + ",\"up\":" + str.tostring(stocksUp) + ",\"down\":" + str.tostring(stocksDn) + "}" : "") + "}"
     s = "{"
     s += "\"schema_version\":\"1.0\","
-    s += "\"alert_id\":" + fmtStr("evt_" + ts_utc + "_" + syminfo.ticker + "_" + timeframe.period + "_F") + ","
+    s += "\"alert_id\":" + fmtStr("evt_" + ts_utc + "_" + syminfo.ticker + "_" + timeframe.period + "_" + sigType) + ","
     s += "\"timestamp_utc\":" + fmtStr(ts_utc) + ","
     s += "\"timestamp_et\":" + fmtStr(ts_et) + ","
     s += "\"symbol\":" + fmtStr(syminfo.ticker) + ","
     s += "\"timeframe\":" + fmtStr(timeframe.period) + ","
-    s += "\"setup_type\":\"F\","
-    s += "\"setup_name\":\"Level fade - your call\","
+    s += "\"setup_type\":" + fmtStr(sigType) + ","
+    s += "\"setup_name\":" + fmtStr(sigType == "W" ? "Early wick rejection - your call" : "Level fade - your call") + ","
     s += "\"grade\":" + fmtStr(grade) + ","
     s += "\"grade_points\":" + fmt2(gradePts) + ","
     s += "\"direction\":" + fmtStr(dir) + ","
@@ -308,10 +363,52 @@ if fire
     s += "}"
     alert(s, alert.freq_once_per_bar_close)
 
+// ----- Heads-up (sent during the candle, no entry) -----
+varip int   huBar = na
+varip float huLvl = na
+huNew = huDir != 0 and (na(huBar) or bar_index - huBar > i_huCool or math.abs(huL - nz(huLvl, huL + 10 * tol + 1)) > tol)
+if i_headsUp and huNew and barstate.isrealtime and hoursOk and not na(atr1)
+    huBar := bar_index
+    huLvl := huL
+    hu_utc = str.format_time(time, "yyyy-MM-dd'T'HH:mm:ss'Z'", "UTC")
+    hu_et  = str.format_time(time, "yyyy-MM-dd'T'HH:mm:ssXXX", TZ)
+    h = "{"
+    h += "\"schema_version\":\"1.0\","
+    h += "\"alert_id\":" + fmtStr("evt_" + hu_utc + "_" + syminfo.ticker + "_" + timeframe.period + "_H_" + huNm) + ","
+    h += "\"timestamp_utc\":" + fmtStr(hu_utc) + ","
+    h += "\"timestamp_et\":" + fmtStr(hu_et) + ","
+    h += "\"symbol\":" + fmtStr(syminfo.ticker) + ","
+    h += "\"timeframe\":" + fmtStr(timeframe.period) + ","
+    h += "\"setup_type\":\"H\","
+    h += "\"setup_name\":\"Heads-up - price at a level - no entry yet\","
+    // grade B only so the receiver forwards it silently; a heads-up is not graded
+    h += "\"grade\":\"B\","
+    h += "\"grade_points\":0,"
+    h += "\"direction\":" + fmtStr(huDir == 1 ? "long" : "short") + ","
+    h += "\"price\":" + fmtPx(close) + ","
+    h += "\"stop_price\":" + fmtPx(huL) + ","
+    h += "\"stop_distance_points\":0,"
+    h += "\"stop_distance_dollars_per_contract\":0,"
+    // numeric fields are filled (not null) so the receiver's database insert never sees a blank
+    h += "\"target_1\":" + fmtPx(huL) + ","
+    h += "\"target_2\":" + fmtPx(huL) + ","
+    h += "\"target_1_dollars_per_contract\":0,"
+    h += "\"level\":{\"type\":" + fmtStr(huNm) + ",\"price\":" + fmtPx(huL) + ",\"freshness_bars\":0},"
+    h += "\"volume\":null,"
+    h += "\"confluences\":[" + fmtStr(huNm) + "],"
+    h += "\"correlation_check\":{},"
+    h += "\"session\":{\"window\":" + fmtStr(inPrimary ? "primary" : inRTH ? "rth_other" : "overnight") + ",\"ict_zone\":\"\",\"is_friday_pm\":false,\"in_release_window\":false},"
+    h += "\"playbook_checklist\":{\"at_key_level\":true},"
+    h += "\"notes\":\"Heads-up only. Price reached a level. No entry signal yet.\""
+    h += "}"
+    alert(h, alert.freq_once_per_bar)
+
 // ----- Visuals -----
 colG = grade == "A+" ? color.lime : grade == "A" ? color.aqua : grade == "B" ? color.silver : color.new(color.gray, 40)
-plotshape(fire and sigDir == 1,  title="Long alert",  style=shape.triangleup,   location=location.belowbar, color=colG, size=size.small, text="L")
-plotshape(fire and sigDir == -1, title="Short alert", style=shape.triangledown, location=location.abovebar, color=colG, size=size.small, text="S")
+plotshape(fire and sigDir == 1 and sigType == "W",  title="Early long (wick)",  style=shape.circle, location=location.belowbar, color=colG, size=size.tiny, text="w")
+plotshape(fire and sigDir == -1 and sigType == "W", title="Early short (wick)", style=shape.circle, location=location.abovebar, color=colG, size=size.tiny, text="w")
+plotshape(fire and sigType == "F" and sigDir == 1,  title="Long alert",  style=shape.triangleup,   location=location.belowbar, color=colG, size=size.small, text="L")
+plotshape(fire and sigType == "F" and sigDir == -1, title="Short alert", style=shape.triangledown, location=location.abovebar, color=colG, size=size.small, text="S")
 
 var drawnL = array.new_line(0)
 var drawnT = array.new_label(0)
@@ -365,6 +462,6 @@ if lastBar and i_showTable
     cell(0, 7, "Levels drawn", fb)
     cell(1, 7, str.tostring(nKey) + " key + " + str.tostring(array.size(lv) - nKey) + " 4H lines", fb)
     cell(0, 6, "This bar", fb)
-    cell(1, 6, sigDir == 0 ? "no turn at a level" : (sigDir == 1 ? "LONG turn" : "SHORT turn") + " · grade " + grade + (hoursOk ? "" : " · outside alert hours"), sigDir == 1 ? gn : sigDir == -1 ? rd : fb)
+    cell(1, 6, sigDir == 0 ? "no turn at a level" : (sigDir == 1 ? "LONG " : "SHORT ") + (sigType == "W" ? "wick" : "turn") + " · grade " + grade + (hoursOk ? "" : " · outside alert hours"), sigDir == 1 ? gn : sigDir == -1 ? rd : fb)
 
 // END OF FILE

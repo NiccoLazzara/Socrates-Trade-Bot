@@ -79,6 +79,7 @@
     <label>Market <select id="fSym"><option value="all">Both</option><option value="NQ">Nasdaq (NQ)</option><option value="GC">Gold (GC)</option></select></label>
     <label>Grade <select id="fGrade"><option value="B">B and better</option><option value="A">A and better</option><option value="all">All (incl. C)</option></select></label>
     <label>Chart <select id="tf"><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 hour</option></select></label>
+    <label>Signal <select id="fKind"><option value="all">Both</option><option value="W">Early wick</option><option value="F">Full turn</option></select></label>
     <label>Hours <select id="fHours"><option value="all">All</option><option value="morning">9:30–12:00 ET</option><option value="rth">9:30–16:00 ET</option><option value="overnight">Overnight only</option></select></label>
   </div>
 </header>
@@ -111,6 +112,7 @@
         <button class="btn" id="play">▶ Play</button>
         <button class="btn" id="step" title="One bar forward">Step ▸</button>
         <button class="btn" id="skip" title="Jump to the exit">To exit ⏭</button>
+        <button class="btn" id="more" title="Show what happened after the exit">Keep going ⏩</button>
         <button class="btn" id="replay" title="Start again from the alert">↺</button>
       </div>
       <div class="nav">
@@ -129,6 +131,7 @@
       <h3>By the bot's grade</h3><div id="tblGrade"></div>
       <h3>By level type</h3><div id="tblLevel"></div>
       <h3>By time of day</h3><div id="tblSession"></div>
+      <h3>By signal type</h3><div id="tblKind"></div>
       <p class="muted small">R = result measured in units of the amount risked. −1R is a full stop-out. Fewer than 20 trades in a row means the number is not reliable yet.</p>
       <button class="btn" id="export">Save my answers to a file</button>
       <button class="btn" id="reset">Clear all my answers</button>
@@ -150,6 +153,10 @@
     </ul>
     <h3>How the result is judged</h3>
     <p>Entry at the close of the alert bar. A win is the target being reached before the stop; a loss is the stop first. If a bar touches both, it counts as a loss. If neither happens within 24 hours, the trade is closed at that price.</p>
+    <h3>Two kinds of signal</h3>
+    <p><b>Full turn:</b> a whole candle closes in the trade's direction after touching the level. Slower, more proof. <b>Early wick:</b> one candle touches the level and closes back off it with a long wick. It arrives a candle or two sooner, with less proof. Use the Signal filter to review one kind at a time, and the Results tab to compare them.</p>
+    <h3>Seeing further</h3>
+    <p>After the exit, press <b>Keep going</b> (or K). Each press plays another stretch (4 hours on the 5-minute chart, 12 hours on 15-minute, 2 days on 1-hour) and reports how far price went after you would have been out. The official result does not change.</p>
     <h3>Limits</h3>
     <ul>
       <li>Data is from Yahoo Finance, not TradingView, so setups are close to but not identical with live alerts.</li>
@@ -181,9 +188,12 @@ let answers = {};
 try { answers = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(answers)); } catch (e) {} };
 
-let queue = [], pos = 0, revealed = false, draft = null, hoverX = null, tf = 5, cursor = 0, timer = null;
+let queue = [], pos = 0, revealed = false, draft = null, hoverX = null, tf = 5, cursor = 0, timer = null, extra = 0;
 
-function finalLast(s) { const S = DATA.series[s.sym], k = tf / 5; return Math.min(S.t.length - 1, s.i + DATA.after * k, Math.max(s.exit + 6 * k, s.i + 24 * k)); }
+// `extra` (in 5-minute bars) is how far past the normal end "Keep going" has pushed the view.
+function finalLast(s) { const S = DATA.series[s.sym], k = tf / 5; return Math.min(S.t.length - 1, Math.min(s.i + DATA.after * k, Math.max(s.exit + 6 * k, s.i + 24 * k)) + extra); }
+function afterSlots(s) { return Math.max(DATA.after, Math.ceil((finalLast(s) - s.i) / (tf / 5)) + 2); }
+function keepGoing() { const s = queue[pos]; if (!s || !revealed) return; stopPlay(); const S = DATA.series[s.sym]; if (finalLast(s) >= S.t.length - 1) return; cursor = finalLast(s); extra += 48 * (tf / 5); $('play').textContent = '❚❚ Pause'; timer = setInterval(() => tick(tf >= 60 ? 3 : 1), 60); }
 function stopPlay() { if (timer) { clearInterval(timer); timer = null; } $('play').textContent = '▶ Play'; }
 function tick(n) { const s = queue[pos]; if (!s || !revealed) return; const end = finalLast(s); cursor = Math.min(end, cursor + n); if (cursor >= end) stopPlay(); renderResult(); draw(); }
 function startPlay() { const s = queue[pos]; if (!s || !revealed) return; stopPlay(); if (cursor >= finalLast(s)) cursor = s.i; $('play').textContent = '❚❚ Pause'; timer = setInterval(() => tick(tf >= 60 ? 3 : 1), 110); }
@@ -191,7 +201,9 @@ function skipPlay() { const s = queue[pos]; if (!s || !revealed) return; stopPla
 
 function whyHtml(s, S) {
   const long = s.dir === 1, i = s.i, f = v => v.toFixed(S.dec), ok = b => b ? '<b>Counts.</b>' : 'Does not count.';
-  const out = [`Price ${long ? 'dropped into' : 'rose into'} <b>${s.lvlName}</b> (${f(s.lvl)}), touched it, and the alert bar closed back ${long ? 'above' : 'below'} it. That is the whole trigger.`];
+  const out = [s.kind === 'W'
+    ? `<b>Early signal.</b> One candle ${long ? 'stabbed down into' : 'spiked up into'} <b>${s.lvlName}</b> (${f(s.lvl)}) and closed back ${long ? 'above' : 'below'} it, leaving a wick at least half the candle long. It has not waited for a full candle in the trade's direction.`
+    : `Price ${long ? 'dropped into' : 'rose into'} <b>${s.lvlName}</b> (${f(s.lvl)}), touched it, and the alert bar closed back ${long ? 'above' : 'below'} it. That is the whole trigger.`];
   if (!s.xLive) out.push(`${S.xname} was closed at this hour, so it was not counted.`);
   else { const a = S.x[i - 2], b = S.x[i], mv = b > a ? 'rose' : b < a ? 'fell' : 'was flat';
     out.push(`${S.xname} ${mv} ${a.toFixed(2)} → ${b.toFixed(2)} over the last two bars. A ${long ? 'long' : 'short'} wants it ${long ? 'falling' : 'rising'}. ${ok(s.xOk)}`); }
@@ -206,10 +218,11 @@ function whyHtml(s, S) {
 }
 
 function applyFilters() {
-  const sym = $('fSym').value, g = $('fGrade').value, hrs = $('fHours').value;
+  const sym = $('fSym').value, g = $('fGrade').value, hrs = $('fHours').value, kind = $('fKind').value;
   const rank = { 'C': 0, 'B': 1, 'A': 2, 'A+': 3 };
   queue = DATA.setups.filter(s =>
     (sym === 'all' || s.sym === sym) &&
+    (kind === 'all' || s.kind === kind) &&
     (g === 'all' || rank[s.grade] >= rank[g]) &&
     (hrs === 'all' || (hrs === 'morning' && s.session === 'morning') || (hrs === 'rth' && s.session !== 'overnight') || (hrs === 'overnight' && s.session === 'overnight')));
   const firstOpen = queue.findIndex(s => !answers[s.id]);
@@ -224,11 +237,11 @@ function show() {
   $('empty').textContent = queue.length && done === queue.length ? 'You have reviewed every setup in this filter. See the Results tab.' : '';
   if (!s) { stopPlay(); $('sTitle').textContent = ''; $('sSub').textContent = ''; $('facts').innerHTML = ''; $('why').innerHTML = ''; $('playbar').classList.add('hidden'); draw(); return; }
   const a = answers[s.id];
-  revealed = !!a; stopPlay();
+  revealed = !!a; stopPlay(); extra = 0;
   cursor = revealed ? finalLast(s) : s.i;
   draft = a ? { d: a.d, reasons: [...a.reasons], note: a.note } : { d: null, reasons: [], note: '' };
   const S = DATA.series[s.sym], dec = S.dec, f = v => v == null ? '–' : v.toFixed(dec);
-  $('sTitle').textContent = `${s.sym === 'NQ' ? 'Nasdaq' : 'Gold'} · ${s.dir === 1 ? 'LONG' : 'SHORT'} · grade ${s.grade}`;
+  $('sTitle').textContent = `${s.sym === 'NQ' ? 'Nasdaq' : 'Gold'} · ${s.dir === 1 ? 'LONG' : 'SHORT'} · grade ${s.grade} · ${s.kind === 'W' ? 'early wick' : 'full turn'}`;
   $('sSub').textContent = `${fmtT.format(S.t[s.i] * 1000)} ET · at ${s.lvlName}`;
   const yn = (ok, txt) => `<span class="${ok ? 'yes' : 'no'}">${ok ? '✓' : '✗'} ${txt}</span>`;
   const rows = [
@@ -270,8 +283,21 @@ function renderResult() {
   const txt = s.res === 'win' ? `▲ Target hit` : s.res === 'loss' ? `▼ Stopped out` : `■ Neither within 24 hours`;
   const col = s.res === 'win' ? 'var(--up)' : s.res === 'loss' ? 'var(--down)' : 'var(--warn)';
   el.style.display = 'block';
+  // what price did after the exit, as far as the chart has been played
+  let aft = '';
+  if (cursor > s.exit) {
+    const risk = Math.abs(s.entry - s.stop); let best = -Infinity, worst = Infinity;
+    for (let q = s.exit + 1; q <= cursor; q++) { if (S.c[q] == null) continue;
+      best = Math.max(best, s.dir * ((s.dir === 1 ? S.h[q] : S.l[q]) - s.entry) / risk);
+      worst = Math.min(worst, s.dir * ((s.dir === 1 ? S.l[q] : S.h[q]) - s.entry) / risk); }
+    const hrs = (cursor - s.exit) * 5 / 60, sg = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1) + 'R';
+    if (best > -Infinity) aft = `<p class="muted small" style="margin:4px 0 0"><b>After the exit</b> (next ${hrs >= 1 ? hrs.toFixed(1) + ' hours' : Math.round(hrs * 60) + ' minutes'} shown): price ranged from ${sg(worst)} to ${sg(best)} measured from your entry, and is now at ${sg(s.dir * (S.c[cursor] - s.entry) / risk)}.</p>`;
+  }
+  const atEnd = last >= S.t.length - 1;
   el.innerHTML = `<p class="big" style="color:${col}">${txt} · ${s.R > 0 ? '+' : ''}${s.R.toFixed(2)}R</p>
-    <p class="muted small" style="margin:4px 0 0">After ${dur}. Best it got: +${s.mfe.toFixed(1)}R. Worst against: −${s.mae.toFixed(1)}R.${s.exit > last ? ' The exit is past the edge of this chart: switch Chart to 15 min or 1 hour to see it.' : ''}</p>`;
+    <p class="muted small" style="margin:4px 0 0">After ${dur}. Best it got: +${s.mfe.toFixed(1)}R. Worst against: −${s.mae.toFixed(1)}R.${s.exit > last ? ' The exit is past the edge of this chart: press Keep going, or switch Chart to 15 min or 1 hour.' : ''}</p>${aft}
+    <p class="muted small" style="margin:4px 0 0">${atEnd ? 'That is the end of the data.' : 'Press <b>Keep going</b> (or K) to see what happened next.'}</p>`;
+  $('more').disabled = atEnd;
 }
 
 function commit() {
@@ -323,7 +349,7 @@ function draw() {
   const S = DATA.series[s.sym], isNQ = s.sym === 'NQ', V = buildView(s), n = V.t.length;
   const C = { text: css('--text'), t2: css('--text-2'), t3: css('--text-3'), line: css('--line'), up: css('--up'), down: css('--down'), warn: css('--warn'), surf: css('--surface') };
   const padL = 8, padR = 150, top = 8, bottom = 22, gap = 22;
-  const plotW = W - padL - padR, nSlots = DATA.before + DATA.after + 1, bw = plotW / nSlots;
+  const plotW = W - padL - padR, nSlots = DATA.before + afterSlots(s) + 1, bw = plotW / nSlots;
   const X = j => padL + (j - V.entry + DATA.before + 0.5) * bw;
   const j0 = Math.max(0, V.entry - DATA.before);
   const avail = H - top - bottom - gap * (isNQ ? 3 : 2);
@@ -489,6 +515,7 @@ function renderResults() {
   $('tblGrade').innerHTML = table(['A+', 'A', 'B', 'C'].map(gr => statRow(gr, done.filter(s => s.grade === gr))));
   const kinds = [...new Set(done.map(s => s.lvlName.startsWith('4H') ? '4-hour line' : s.lvlName))].sort();
   $('tblLevel').innerHTML = table(kinds.map(k => statRow(k, done.filter(s => (s.lvlName.startsWith('4H') ? '4-hour line' : s.lvlName) === k))));
+  $('tblKind').innerHTML = table([['W', 'Early wick'], ['F', 'Full turn']].map(x => statRow(x[1], done.filter(s => s.kind === x[0]))));
   $('tblSession').innerHTML = table([['morning', '9:30–12:00 ET'], ['afternoon', '12:00–16:00 ET'], ['overnight', 'Overnight']].map(x => statRow(x[1], done.filter(s => s.session === x[0]))));
 }
 
@@ -499,7 +526,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   if (b.dataset.tab === 'results') renderResults();
   if (b.dataset.tab === 'review') draw();
 });
-['fSym', 'fGrade', 'fHours'].forEach(id => $(id).onchange = applyFilters);
+['fSym', 'fGrade', 'fHours', 'fKind'].forEach(id => $(id).onchange = applyFilters);
 $('decide').onclick = e => { const b = e.target.closest('button'); if (!b || !queue[pos]) return; draft.d = b.dataset.d; if (revealed) commit(); else renderControls(); };
 $('chips').onclick = e => { const b = e.target.closest('button'); if (!b || !queue[pos]) return; const r = b.dataset.r, k = draft.reasons.indexOf(r); k === -1 ? draft.reasons.push(r) : draft.reasons.splice(k, 1); if (revealed) commit(); else renderControls(); };
 $('note').onchange = () => { if (revealed) commit(); };
@@ -507,8 +534,9 @@ $('reveal').onclick = commit;
 $('play').onclick = () => timer ? stopPlay() : startPlay();
 $('step').onclick = () => { stopPlay(); tick(tf / 5); };
 $('skip').onclick = skipPlay;
+$('more').onclick = keepGoing;
 $('replay').onclick = () => { const s = queue[pos]; if (!s || !revealed) return; cursor = s.i; startPlay(); };
-$('tf').onchange = () => { const s = queue[pos], atEnd = s && revealed && !timer && cursor >= Math.min(s.exit, finalLast(s)); tf = +$('tf').value; if (s) { if (atEnd) cursor = finalLast(s); cursor = Math.min(cursor, finalLast(s)); } renderResult(); draw(); };
+$('tf').onchange = () => { const s = queue[pos], atEnd = s && revealed && !timer && cursor >= Math.min(s.exit, finalLast(s)); stopPlay(); tf = +$('tf').value; if (s) { if (atEnd) cursor = finalLast(s); cursor = Math.min(cursor, finalLast(s)); } renderResult(); draw(); };
 $('next').onclick = () => { if (pos < queue.length - 1) { pos++; show(); } };
 window.onblur = () => {};
 $('prev').onclick = () => { if (pos > 0) { pos--; show(); } };
@@ -520,12 +548,13 @@ document.onkeydown = e => {
   const map = { '1': 'take', '2': 'skip', '3': 'unsure' };
   if (map[e.key] && queue[pos]) { draft.d = map[e.key]; revealed ? commit() : renderControls(); }
   else if (e.key === 'Enter') { const s = queue[pos]; if (!revealed) commit(); else if (s && cursor < Math.min(s.exit, finalLast(s))) skipPlay(); else $('next').click(); }
+  else if (e.key === 'k' || e.key === 'K') keepGoing();
   else if (e.key === ' ') { e.preventDefault(); if (revealed) (timer ? stopPlay() : startPlay()); }
   else if (e.key === 'ArrowRight') $('next').click();
   else if (e.key === 'ArrowLeft') $('prev').click();
 };
 $('export').onclick = () => {
-  const rows = DATA.setups.filter(s => answers[s.id]).map(s => ({ id: s.id, sym: s.sym, dir: s.dir, grade: s.grade, level: s.lvlName, session: s.session, result: s.res, R: s.R, ...answers[s.id] }));
+  const rows = DATA.setups.filter(s => answers[s.id]).map(s => ({ id: s.id, sym: s.sym, dir: s.dir, grade: s.grade, signal: s.kind, level: s.lvlName, session: s.session, result: s.res, R: s.R, ...answers[s.id] }));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify({ exported: new Date().toISOString(), built: DATA.built, answers: rows }, null, 1)], { type: 'application/json' }));
   a.download = 'socrates-review-answers.json'; a.click();

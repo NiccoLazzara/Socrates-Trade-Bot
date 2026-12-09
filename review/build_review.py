@@ -33,6 +33,7 @@ PIV_N, CLUSTER_K, MIN_TOUCHES, MAX_LEVELS = 3, 0.25, 2, 40
 TOL_K, OVER_K, TOUCH_BARS, APPR_BARS = 0.10, 0.20, 3, 6
 X_BARS, MIN_STOCKS, VOL_BARS, VOL_PCT = 2, 3, 3, 55.0
 COOLDOWN, STOP_BUF_K = 6, 0.05
+WICK_PCT = 50.0           # early signal: rejection wick is at least this % of the candle
 FALLBACK_R = 2.0          # target when there is no level ahead
 MAX_HOLD = 288            # bars (24h) before a trade is called "timed out"
 BEFORE, AFTER = 150, 72   # bars shown before / after the entry
@@ -221,8 +222,13 @@ def detect(key: str, raw: dict) -> tuple[dict, list[dict]]:
     lo_n = pd.Series(l).rolling(TOUCH_BARS).min().to_numpy()
     et_min = df.index.hour * 60 + df.index.minute
 
+    rng = h - l
+    wick_up = np.where(rng > 0, 100.0 * (np.minimum(o, c) - l) / np.where(rng > 0, rng, 1), 0.0) >= WICK_PCT
+    wick_dn = np.where(rng > 0, 100.0 * (h - np.maximum(o, c)) / np.where(rng > 0, rng, 1), 0.0) >= WICK_PCT
+
     setups = []
-    last = {1: -10**9, -1: -10**9}
+    # each signal type keeps its own cooldown, as in the indicator
+    last = {("F", 1): -10**9, ("F", -1): -10**9, ("W", 1): -10**9, ("W", -1): -10**9}
     for i in range(max(APPR_BARS, 20), n):
         a = atr1[i]
         if math.isnan(a) or a <= 0 or math.isnan(pw_h[i]) or tl_i[i] < 0:
@@ -235,20 +241,28 @@ def detect(key: str, raw: dict) -> tuple[dict, list[dict]]:
         tol, over = TOL_K * a, OVER_K * a
         turn_dn = c[i] < o[i] and c[i] < c[i - 1]
         turn_up = c[i] > o[i] and c[i] > c[i - 1]
-        if not (turn_dn or turn_up):
+        if not (turn_dn or turn_up or wick_dn[i] or wick_up[i]):
             continue
-        sig = None
+        sig = wsig = None
         for L, nm, isk in levels:
             short_ok = turn_dn and c[i - APPR_BARS] < L - tol and L - tol <= hi_n[i] <= L + over and c[i] < L
             long_ok = turn_up and c[i - APPR_BARS] > L + tol and L - over <= lo_n[i] <= L + tol and c[i] > L
             if (short_ok or long_ok) and (sig is None or abs(c[i] - L) < abs(c[i] - sig[1])):
                 sig = (1 if long_ok else -1, L, nm, isk)
+            # early signal: this candle itself touched the level and closed back off it with a long wick
+            w_short = wick_dn[i] and c[i - APPR_BARS] < L - tol and L - tol <= h[i] <= L + over and c[i] < L
+            w_long = wick_up[i] and c[i - APPR_BARS] > L + tol and L - over <= l[i] <= L + tol and c[i] > L
+            if (w_short or w_long) and (wsig is None or abs(c[i] - L) < abs(c[i] - wsig[1])):
+                wsig = (1 if w_long else -1, L, nm, isk)
+        kind = "F"
+        if sig is None:
+            sig, kind = wsig, "W"
         if sig is None:
             continue
         sdir, L, nm, isk = sig
-        if i - last[sdir] <= COOLDOWN:
+        if i - last[(kind, sdir)] <= COOLDOWN:
             continue
-        last[sdir] = i
+        last[(kind, sdir)] = i
         is_long = sdir == 1
         x_ok = bool(x_dn[i] if is_long else x_up[i])
         stocks_ok = bool(m["index"] and ((up[i] if is_long else dn[i]) >= MIN_STOCKS))
@@ -289,10 +303,10 @@ def detect(key: str, raw: dict) -> tuple[dict, list[dict]]:
 
         em = int(et_min[i])
         session = "morning" if 570 <= em < 720 else "afternoon" if 720 <= em < 960 else "overnight"
-        sid = f"{key}_{df.index[i].strftime('%Y%m%d_%H%M')}_{'L' if is_long else 'S'}"
+        sid = f"{key}_{df.index[i].strftime('%Y%m%d_%H%M')}_{'L' if is_long else 'S'}" + ("_W" if kind == "W" else "")
         bucket = int(hashlib.sha1(sid.encode()).hexdigest(), 16)
         setups.append({
-            "id": sid, "sym": key, "i": i, "dir": sdir, "grade": grade,
+            "id": sid, "sym": key, "i": i, "dir": sdir, "grade": grade, "kind": kind,
             "lvl": round(float(L), m["dec"]), "lvlName": nm, "isKey": isk,
             "entry": round(float(c[i]), m["dec"]), "stop": round(float(stop), m["dec"]),
             "t1": None if t1 is None else round(float(t1), m["dec"]),
@@ -352,7 +366,7 @@ def main() -> None:
     out.write_text(html, encoding="utf-8")
 
     print(f"\n{len(review)} setups to review, {payload['heldBack']} held back for testing")
-    print(flat.groupby(["sym", "grade"])["R"].agg(["count", "mean", "sum"]).round(2).to_string())
+    print(flat.groupby(["sym", "kind", "grade"])["R"].agg(["count", "mean", "sum"]).round(2).to_string())
     print(f"\nWrote {out}  ({out.stat().st_size / 1e6:.1f} MB)")
 
 

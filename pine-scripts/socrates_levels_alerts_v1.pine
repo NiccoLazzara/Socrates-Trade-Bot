@@ -22,6 +22,9 @@
 //         B  = + VIX (NQ/ES) or the dollar (gold) turning the other way
 //         A  = + one more: big tech agreeing, or volume on the trade side
 //         A+ = + all of the above
+//    A confirmation only counts while that market is trading. Overnight the
+//    stock market is closed, so the best possible grade is A (VIX + volume);
+//    while VIX is closed too, every alert is a C.
 //
 //  Alert payload: same JSON schema (1.0) as the Confluence Alert Engine, so
 //  the existing n8n → Supabase → Telegram pipeline accepts it unchanged.
@@ -183,21 +186,27 @@ hasX    = isIndex or isGold
 xSym    = isGold ? i_symDxy : i_symVix
 xName   = isGold ? "dxy" : "vix"
 
-xC  = request.security(xSym, timeframe.period, close, lookahead=barmerge.lookahead_off)
-xUp = xC > xC[1] and xC > xC[i_xBars]
-xDn = xC < xC[1] and xC < xC[i_xBars]
+[xC, xT] = request.security(xSym, timeframe.period, [close, time], lookahead=barmerge.lookahead_off)
+// Only count VIX / the dollar while it is actually trading. When that market is
+// closed its last price is carried forward, and its first print after a gap
+// would otherwise look like a "turn".
+xLive = hasX and xT == time and xT[1] == time[1] and xT[i_xBars] == time[i_xBars]
+xUp = xLive and xC > xC[1] and xC > xC[i_xBars]
+xDn = xLive and xC < xC[1] and xC < xC[i_xBars]
 // VIX and the dollar are both inverse: up = short, down = long.
 xOk = hasX and (sigDir == -1 ? xUp : sigDir == 1 ? xDn : false)
 
 stockDir(simple string sym) =>
-    [so, sc, sc1] = request.security(sym, timeframe.period, [open, close, close[1]], lookahead=barmerge.lookahead_off)
-    sc > so and sc > sc1 ? 1 : sc < so and sc < sc1 ? -1 : 0
+    [so, sc, sc1, st] = request.security(sym, timeframe.period, [open, close, close[1], time], lookahead=barmerge.lookahead_off)
+    live = st == time   // false when the stock market is closed (stale bar)
+    [not live ? 0 : sc > so and sc > sc1 ? 1 : sc < so and sc < sc1 ? -1 : 0, live]
 
-d1 = stockDir(i_s1)
-d2 = stockDir(i_s2)
-d3 = stockDir(i_s3)
-d4 = stockDir(i_s4)
-d5 = stockDir(i_s5)
+[d1, l1] = stockDir(i_s1)
+[d2, l2] = stockDir(i_s2)
+[d3, l3] = stockDir(i_s3)
+[d4, l4] = stockDir(i_s4)
+[d5, l5] = stockDir(i_s5)
+stocksLive = isIndex and (l1 or l2 or l3 or l4 or l5)
 stocksUp = (d1 == 1 ? 1 : 0) + (d2 == 1 ? 1 : 0) + (d3 == 1 ? 1 : 0) + (d4 == 1 ? 1 : 0) + (d5 == 1 ? 1 : 0)
 stocksDn = (d1 == -1 ? 1 : 0) + (d2 == -1 ? 1 : 0) + (d3 == -1 ? 1 : 0) + (d4 == -1 ? 1 : 0) + (d5 == -1 ? 1 : 0)
 stocksOk = isIndex and (sigDir == 1 ? stocksUp >= i_minStocks : sigDir == -1 ? stocksDn >= i_minStocks : false)
@@ -348,9 +357,9 @@ if lastBar and i_showTable
     cell(0, 2, "Distance", fb)
     cell(1, 2, na(nearL) ? "-" : str.tostring(math.abs(close - nearL), format.mintick) + (atLvl ? "  AT LEVEL" : ""), atLvl ? color.new(color.orange, 40) : fb)
     cell(0, 3, isGold ? "Dollar" : "VIX", fb)
-    cell(1, 3, not hasX ? "n/a" : xUp ? "rising (favours shorts)" : xDn ? "falling (favours longs)" : "flat", xUp ? rd : xDn ? gn : fb)
+    cell(1, 3, not hasX ? "n/a" : not xLive ? "closed (not counted)" : xUp ? "rising (favours shorts)" : xDn ? "falling (favours longs)" : "flat", xUp ? rd : xDn ? gn : fb)
     cell(0, 4, "Big tech (5)", fb)
-    cell(1, 4, isIndex ? str.tostring(stocksUp) + " up / " + str.tostring(stocksDn) + " down" : "n/a", not isIndex ? fb : stocksUp >= i_minStocks ? gn : stocksDn >= i_minStocks ? rd : fb)
+    cell(1, 4, isIndex and not stocksLive ? "closed (not counted)" : isIndex ? str.tostring(stocksUp) + " up / " + str.tostring(stocksDn) + " down" : "n/a", not isIndex ? fb : stocksUp >= i_minStocks ? gn : stocksDn >= i_minStocks ? rd : fb)
     cell(0, 5, "Volume (" + str.tostring(i_volBars) + " bars)", fb)
     cell(1, 5, str.tostring(math.round(bullPct)) + "% buy / " + str.tostring(math.round(bearPct)) + "% sell", bullPct >= i_volPct ? gn : bearPct >= i_volPct ? rd : fb)
     cell(0, 7, "Levels drawn", fb)

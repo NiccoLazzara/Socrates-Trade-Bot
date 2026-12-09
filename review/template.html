@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Socrates trade review</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #111111; --surface: #191919; --surface-2: #222222; --line: #333333;
+    --text: #efefef; --text-2: #9c9c9c; --text-3: #6d6d6d;
+    --up: #0aac23; --down: #eb6263; --warn: #d28e05; --accent: #338ced;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button, .btn, select { background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .filters { display: flex; gap: 8px; align-items: center; margin-left: auto; color: var(--text-2); flex-wrap: wrap; }
+  .progress { color: var(--text-2); }
+  main { padding: 12px 16px; }
+  .review { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; }
+  @media (max-width: 1000px) { .review { grid-template-columns: 1fr; } }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  #chartWrap { position: relative; padding: 0; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 720px; }
+  #tip { position: absolute; pointer-events: none; background: #000d; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 12px; display: none; white-space: nowrap; z-index: 2; }
+  #tip b { font-weight: 600; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; padding: 6px 12px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 12px; }
+  .legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+  .legend .dash { background: none; border-top: 2px dashed; height: 0; }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 12px; }
+  .facts dt { color: var(--text-2); } .facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .big { font-size: 20px; font-weight: 600; margin: 0 0 2px; }
+  .sub { color: var(--text-2); margin: 0 0 12px; }
+  .yes { color: var(--up); } .no { color: var(--text-3); }
+  .decide { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0 12px; }
+  .decide button { padding: 10px 4px; font-weight: 600; }
+  .decide button.on[data-d="take"] { background: var(--up); border-color: var(--up); color: #fff; }
+  .decide button.on[data-d="skip"] { background: var(--down); border-color: var(--down); color: #111; }
+  .decide button.on kbd { background: #0003; border-color: #0004; color: inherit; }
+  .decide button.on[data-d="unsure"] { background: var(--warn); border-color: var(--warn); color: #111; }
+  h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); margin: 12px 0 6px; font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips button { background: none; color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  .chips button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  textarea { width: 100%; background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; min-height: 52px; resize: vertical; margin-top: 8px; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; width: 100%; padding: 10px; margin-top: 10px; }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .nav { display: flex; gap: 6px; margin-top: 8px; } .nav .btn { flex: 1; }
+  #result { margin-top: 12px; padding: 10px; border-radius: 6px; background: var(--surface-2); display: none; }
+  #result .big { margin: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 6px 0 18px; }
+  th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-2); font-weight: 500; font-size: 12px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .tile .n { font-size: 26px; font-weight: 600; } .tile .l { color: var(--text-2); font-size: 12px; }
+  .muted { color: var(--text-2); } .small { font-size: 12px; }
+  .hidden { display: none !important; }
+  .doc { max-width: 760px; } .doc li { margin-bottom: 6px; }
+  .why { margin: 0 0 4px; padding-left: 18px; color: var(--text-2); font-size: 13px; } .why li { margin-bottom: 4px; } .why b { color: var(--text); font-weight: 600; }
+  kbd { background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Socrates trade review</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="review" aria-selected="true">Review</button>
+    <button role="tab" data-tab="results" aria-selected="false">Results</button>
+    <button role="tab" data-tab="help" aria-selected="false">How it works</button>
+  </div>
+  <span class="progress" id="progress"></span>
+  <div class="filters">
+    <label>Market <select id="fSym"><option value="all">Both</option><option value="NQ">Nasdaq (NQ)</option><option value="GC">Gold (GC)</option></select></label>
+    <label>Grade <select id="fGrade"><option value="B">B and better</option><option value="A">A and better</option><option value="all">All (incl. C)</option></select></label>
+    <label>Chart <select id="tf"><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 hour</option></select></label>
+    <label>Hours <select id="fHours"><option value="all">All</option><option value="morning">9:30–12:00 ET</option><option value="rth">9:30–16:00 ET</option><option value="overnight">Overnight only</option></select></label>
+  </div>
+</header>
+
+<main>
+  <section id="tab-review" class="review">
+    <div class="panel" id="chartWrap">
+      <canvas id="cv"></canvas>
+      <div id="tip"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <aside class="panel">
+      <p class="big" id="sTitle"></p>
+      <p class="sub" id="sSub"></p>
+      <dl class="facts" id="facts"></dl>
+      <h3>Why the bot flagged it</h3>
+      <ul class="why" id="why"></ul>
+      <h3>Would you take it?</h3>
+      <div class="decide" id="decide">
+        <button class="btn" data-d="take">Take <kbd>1</kbd></button>
+        <button class="btn" data-d="skip">Skip <kbd>2</kbd></button>
+        <button class="btn" data-d="unsure">Unsure <kbd>3</kbd></button>
+      </div>
+      <h3>Why? (pick any)</h3>
+      <div class="chips" id="chips"></div>
+      <textarea id="note" placeholder="Anything else you noticed (optional)"></textarea>
+      <button class="btn primary" id="reveal" disabled>Play it out <kbd>Enter</kbd></button>
+      <div id="result"></div>
+      <div class="nav hidden" id="playbar">
+        <button class="btn" id="play">▶ Play</button>
+        <button class="btn" id="step" title="One bar forward">Step ▸</button>
+        <button class="btn" id="skip" title="Jump to the exit">To exit ⏭</button>
+        <button class="btn" id="replay" title="Start again from the alert">↺</button>
+      </div>
+      <div class="nav">
+        <button class="btn" id="prev">← Back</button>
+        <button class="btn" id="next">Next →</button>
+      </div>
+      <p class="muted small" id="empty"></p>
+    </aside>
+  </section>
+
+  <section id="tab-results" class="hidden">
+    <div class="tiles" id="tiles"></div>
+    <div class="panel">
+      <h3>By your decision</h3><div id="tblDecision"></div>
+      <h3>By your reason</h3><div id="tblReason"></div>
+      <h3>By the bot's grade</h3><div id="tblGrade"></div>
+      <h3>By level type</h3><div id="tblLevel"></div>
+      <h3>By time of day</h3><div id="tblSession"></div>
+      <p class="muted small">R = result measured in units of the amount risked. −1R is a full stop-out. Fewer than 20 trades in a row means the number is not reliable yet.</p>
+      <button class="btn" id="export">Save my answers to a file</button>
+      <button class="btn" id="reset">Clear all my answers</button>
+    </div>
+  </section>
+
+  <section id="tab-help" class="hidden doc panel">
+    <h3>What this is</h3>
+    <p>Each page is one moment where the bot would have alerted. The chart stops at the alert bar. You decide <b>Take</b>, <b>Skip</b> or <b>Unsure</b>, tick why, and only then watch it play out bar by bar. <b>Play</b> runs it forward, <b>Step</b> moves one bar, <b>To exit</b> jumps to the end. The <b>Chart</b> menu switches every panel between 5-minute, 15-minute and 1-hour bars.</p>
+    <p>"Why the bot flagged it" lists exactly what the bot measured on the alert bar: the level, what VIX (or the dollar) did, which big-tech stocks moved with the trade, and where the volume was. The grade is just a count of those checks.</p>
+    <h3>Why the result is hidden</h3>
+    <p>Once you know how a trade ended, it is easy to find a reason it was "obvious". Rules made that way fit the past and fail live. Deciding first keeps your answers honest.</p>
+    <h3>What the chart shows</h3>
+    <ul>
+      <li><b>Top:</b> price in 5-minute candles. Dashed teal lines are key levels (daily open, previous-day and Monday high/low, weekly open, previous-week high/low). Solid blue lines are 4-hour lines. The white vertical line is the alert bar. Red is the suggested stop, green the target.</li>
+      <li><b>Volume:</b> green bars closed up, red closed down.</li>
+      <li><b>VIX</b> (Nasdaq) or <b>the dollar</b> (gold): both normally move opposite to the trade.</li>
+      <li><b>Big tech:</b> each of the five stocks as % change across the window. Flat stretches are hours the stock market is closed.</li>
+    </ul>
+    <h3>How the result is judged</h3>
+    <p>Entry at the close of the alert bar. A win is the target being reached before the stop; a loss is the stop first. If a bar touches both, it counts as a loss. If neither happens within 24 hours, the trade is closed at that price.</p>
+    <h3>Limits</h3>
+    <ul>
+      <li>Data is from Yahoo Finance, not TradingView, so setups are close to but not identical with live alerts.</li>
+      <li>About 60 days of history. Half of the setups are held back and never shown here, so new rules can be tested on trades nobody looked at.</li>
+      <li>Your answers are saved in this browser only. Use "Save my answers to a file" on the Results tab to keep or share them.</li>
+    </ul>
+    <p class="muted small" id="built"></p>
+  </section>
+</main>
+
+<script>
+const DATA = /*__DATA__*/null;
+const KEY = 'socratesReview.v1';
+const REASONS = [
+  ['clean', 'Clean rejection at the level', 1], ['xturn', 'VIX / dollar clearly turned', 1],
+  ['tech', 'Big tech agrees', 1], ['trend', 'With the trend', 1], ['fresh', 'Fresh, untouched level', 1],
+  ['broken', 'Level already chopped through', 0], ['noxturn', 'VIX / dollar not really turning', 0],
+  ['counter', 'Against the trend', 0], ['range', 'Middle of a range', 0], ['widestop', 'Stop too wide', 0],
+  ['closetgt', 'Target too close', 0], ['time', 'Bad time of day', 0], ['spike', 'News-style spike bar', 0],
+];
+const STOCK_COLORS = ['--s1', '--s2', '--s3', '--s4', '--s5'];
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const $ = id => document.getElementById(id);
+const fmtT = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const fmtH = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', hour12: false });
+const fmtD = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' });
+
+let answers = {};
+try { answers = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(answers)); } catch (e) {} };
+
+let queue = [], pos = 0, revealed = false, draft = null, hoverX = null, tf = 5, cursor = 0, timer = null;
+
+function finalLast(s) { const S = DATA.series[s.sym], k = tf / 5; return Math.min(S.t.length - 1, s.i + DATA.after * k, Math.max(s.exit + 6 * k, s.i + 24 * k)); }
+function stopPlay() { if (timer) { clearInterval(timer); timer = null; } $('play').textContent = '▶ Play'; }
+function tick(n) { const s = queue[pos]; if (!s || !revealed) return; const end = finalLast(s); cursor = Math.min(end, cursor + n); if (cursor >= end) stopPlay(); renderResult(); draw(); }
+function startPlay() { const s = queue[pos]; if (!s || !revealed) return; stopPlay(); if (cursor >= finalLast(s)) cursor = s.i; $('play').textContent = '❚❚ Pause'; timer = setInterval(() => tick(tf >= 60 ? 3 : 1), 110); }
+function skipPlay() { const s = queue[pos]; if (!s || !revealed) return; stopPlay(); cursor = finalLast(s); renderResult(); draw(); }
+
+function whyHtml(s, S) {
+  const long = s.dir === 1, i = s.i, f = v => v.toFixed(S.dec), ok = b => b ? '<b>Counts.</b>' : 'Does not count.';
+  const out = [`Price ${long ? 'dropped into' : 'rose into'} <b>${s.lvlName}</b> (${f(s.lvl)}), touched it, and the alert bar closed back ${long ? 'above' : 'below'} it. That is the whole trigger.`];
+  if (!s.xLive) out.push(`${S.xname} was closed at this hour, so it was not counted.`);
+  else { const a = S.x[i - 2], b = S.x[i], mv = b > a ? 'rose' : b < a ? 'fell' : 'was flat';
+    out.push(`${S.xname} ${mv} ${a.toFixed(2)} → ${b.toFixed(2)} over the last two bars. A ${long ? 'long' : 'short'} wants it ${long ? 'falling' : 'rising'}. ${ok(s.xOk)}`); }
+  if (s.sym === 'NQ') {
+    if (!s.stocksLive) out.push('The stock market was closed, so big tech was not counted.');
+    else { const names = Object.keys(S.stocks); out.push(`Big tech on the alert bar: ${names.map((n, k) => `${n} ${s.sd[k] === 1 ? '▲' : s.sd[k] === -1 ? '▼' : '–'}`).join(', ')}. Needs 3 of 5 moving ${long ? 'up' : 'down'}. ${ok(s.stocksOk)}`); }
+  }
+  out.push(`${long ? s.bull : 100 - s.bull}% of the last three bars' volume was on ${long ? 'up' : 'down'} bars. Needs 55%. ${ok(s.volOk)}`);
+  const g = { 'C': 'the turn at the level only', 'B': `the turn plus ${S.xname}`, 'A': `the turn, ${S.xname}, and one more check`, 'A+': 'every check agreeing' }[s.grade];
+  out.push(`<b>Grade ${s.grade}</b> = ${g}.`);
+  return out.map(x => `<li>${x}</li>`).join('');
+}
+
+function applyFilters() {
+  const sym = $('fSym').value, g = $('fGrade').value, hrs = $('fHours').value;
+  const rank = { 'C': 0, 'B': 1, 'A': 2, 'A+': 3 };
+  queue = DATA.setups.filter(s =>
+    (sym === 'all' || s.sym === sym) &&
+    (g === 'all' || rank[s.grade] >= rank[g]) &&
+    (hrs === 'all' || (hrs === 'morning' && s.session === 'morning') || (hrs === 'rth' && s.session !== 'overnight') || (hrs === 'overnight' && s.session === 'overnight')));
+  const firstOpen = queue.findIndex(s => !answers[s.id]);
+  pos = firstOpen === -1 ? 0 : firstOpen;
+  show();
+}
+
+function show() {
+  const s = queue[pos];
+  const done = queue.filter(q => answers[q.id]).length;
+  $('progress').textContent = queue.length ? `${done} of ${queue.length} reviewed · showing #${pos + 1}` : 'No setups match these filters';
+  $('empty').textContent = queue.length && done === queue.length ? 'You have reviewed every setup in this filter. See the Results tab.' : '';
+  if (!s) { stopPlay(); $('sTitle').textContent = ''; $('sSub').textContent = ''; $('facts').innerHTML = ''; $('why').innerHTML = ''; $('playbar').classList.add('hidden'); draw(); return; }
+  const a = answers[s.id];
+  revealed = !!a; stopPlay();
+  cursor = revealed ? finalLast(s) : s.i;
+  draft = a ? { d: a.d, reasons: [...a.reasons], note: a.note } : { d: null, reasons: [], note: '' };
+  const S = DATA.series[s.sym], dec = S.dec, f = v => v == null ? '–' : v.toFixed(dec);
+  $('sTitle').textContent = `${s.sym === 'NQ' ? 'Nasdaq' : 'Gold'} · ${s.dir === 1 ? 'LONG' : 'SHORT'} · grade ${s.grade}`;
+  $('sSub').textContent = `${fmtT.format(S.t[s.i] * 1000)} ET · at ${s.lvlName}`;
+  const yn = (ok, txt) => `<span class="${ok ? 'yes' : 'no'}">${ok ? '✓' : '✗'} ${txt}</span>`;
+  const rows = [
+    ['Entry', f(s.entry)], ['Stop', `${f(s.stop)}  (${f(Math.abs(s.entry - s.stop))} pts · $${s.riskUsd.toLocaleString()})`],
+    ['Target', `${f(s.target)}  (${s.rr.toFixed(1)}× the risk)${s.t1 == null ? ' · no level ahead' : ''}`],
+    [S.xname, s.xLive ? yn(s.xOk, s.xOk ? 'turned the right way' : 'not confirming') : '<span class="no">closed · not counted</span>'],
+  ];
+  if (s.sym === 'NQ') rows.push(['Big tech', s.stocksLive ? yn(s.stocksOk, `${s.up} up / ${s.dn} down`) : '<span class="no">closed · not counted</span>']);
+  rows.push(['Volume', yn(s.volOk, `${s.bull}% buy / ${100 - s.bull}% sell`)]);
+  $('facts').innerHTML = rows.map(r => `<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('');
+  $('why').innerHTML = whyHtml(s, S);
+  $('note').value = draft.note;
+  renderControls();
+  renderResult();
+  draw();
+}
+
+function renderControls() {
+  document.querySelectorAll('#decide button').forEach(b => b.classList.toggle('on', draft && b.dataset.d === draft.d));
+  $('chips').innerHTML = REASONS.map(r => `<button data-r="${r[0]}" class="${draft && draft.reasons.includes(r[0]) ? 'on' : ''}">${r[1]}</button>`).join('');
+  $('reveal').disabled = !draft || !draft.d || revealed;
+  $('reveal').classList.toggle('hidden', revealed);
+  $('playbar').classList.toggle('hidden', !revealed);
+  $('prev').disabled = pos === 0; $('next').disabled = pos >= queue.length - 1;
+}
+
+function renderResult() {
+  const s = queue[pos], el = $('result');
+  if (!s || !revealed) { el.style.display = 'none'; return; }
+  const S = DATA.series[s.sym], bars = s.exit - s.i, mins = bars * 5, last = finalLast(s);
+  if (cursor < Math.min(s.exit, last)) {
+    const r = s.dir * (S.c[cursor] - s.entry) / Math.abs(s.entry - s.stop), m = (cursor - s.i) * 5;
+    el.style.display = 'block';
+    el.innerHTML = `<p class="big">${cursor === s.i ? 'Ready to play' : 'Playing out'} · ${r >= 0 ? '+' : ''}${r.toFixed(2)}R</p>
+      <p class="muted small" style="margin:4px 0 0">${fmtT.format(S.t[cursor] * 1000)} ET · ${m >= 60 ? (m / 60).toFixed(1) + ' hours' : m + ' minutes'} in. Press Play, Step, or To exit.</p>`;
+    return;
+  }
+  const dur = mins >= 60 ? `${(mins / 60).toFixed(1)} hours` : `${mins} minutes`;
+  const txt = s.res === 'win' ? `▲ Target hit` : s.res === 'loss' ? `▼ Stopped out` : `■ Neither within 24 hours`;
+  const col = s.res === 'win' ? 'var(--up)' : s.res === 'loss' ? 'var(--down)' : 'var(--warn)';
+  el.style.display = 'block';
+  el.innerHTML = `<p class="big" style="color:${col}">${txt} · ${s.R > 0 ? '+' : ''}${s.R.toFixed(2)}R</p>
+    <p class="muted small" style="margin:4px 0 0">After ${dur}. Best it got: +${s.mfe.toFixed(1)}R. Worst against: −${s.mae.toFixed(1)}R.${s.exit > last ? ' The exit is past the edge of this chart: switch Chart to 15 min or 1 hour to see it.' : ''}</p>`;
+}
+
+function commit() {
+  const s = queue[pos];
+  if (!s || !draft.d) return;
+  draft.note = $('note').value.trim();
+  answers[s.id] = { d: draft.d, reasons: draft.reasons, note: draft.note, at: new Date().toISOString() };
+  save();
+  const first = !revealed; revealed = true;
+  if (first) cursor = s.i;
+  renderControls(); renderResult(); draw();
+  if (first) startPlay();
+  const done = queue.filter(q => answers[q.id]).length;
+  $('progress').textContent = `${done} of ${queue.length} reviewed · showing #${pos + 1}`;
+}
+
+// ---------------------------------------------------------------- chart
+// Bars are rebuilt from the 5-minute data up to `cursor`, so nothing after the
+// cursor is ever drawn, whatever the chart timeframe.
+function buildView(s) {
+  const S = DATA.series[s.sym], k = tf / 5, bucket = tf * 60, names = Object.keys(S.stocks);
+  const V = { t: [], o: [], h: [], l: [], c: [], v: [], x: [], st: {}, entry: 0, exit: -1 };
+  names.forEach(n => V.st[n] = []);
+  let cur = null;
+  for (let i = Math.max(0, s.i - DATA.before * k); i <= cursor; i++) {
+    if (S.c[i] == null) continue;
+    const b = Math.floor(S.t[i] / bucket);
+    if (b !== cur) { cur = b; V.t.push(S.t[i]); V.o.push(S.o[i]); V.h.push(S.h[i]); V.l.push(S.l[i]); V.c.push(S.c[i]); V.v.push(0); V.x.push(null); names.forEach(n => V.st[n].push(null)); }
+    const j = V.t.length - 1;
+    V.h[j] = Math.max(V.h[j], S.h[i]); V.l[j] = Math.min(V.l[j], S.l[i]); V.c[j] = S.c[i]; V.v[j] += S.v[i] || 0;
+    if (S.x[i] != null) V.x[j] = S.x[i];
+    names.forEach(n => { if (S.stocks[n][i] != null) V.st[n][j] = S.stocks[n][i]; });
+    if (i === s.i) V.entry = j;
+    if (i === s.exit) V.exit = j;
+  }
+  // carry the last known value across bars where a market had no print
+  [V.x, ...names.map(n => V.st[n])].forEach(a => { for (let j = 1; j < a.length; j++) if (a[j] == null) a[j] = a[j - 1]; });
+  return V;
+}
+
+function draw() {
+  const cv = $('cv'), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const s = queue[pos];
+  if (!s) { $('tip').style.display = 'none'; return; }
+  const S = DATA.series[s.sym], isNQ = s.sym === 'NQ', V = buildView(s), n = V.t.length;
+  const C = { text: css('--text'), t2: css('--text-2'), t3: css('--text-3'), line: css('--line'), up: css('--up'), down: css('--down'), warn: css('--warn'), surf: css('--surface') };
+  const padL = 8, padR = 150, top = 8, bottom = 22, gap = 22;
+  const plotW = W - padL - padR, nSlots = DATA.before + DATA.after + 1, bw = plotW / nSlots;
+  const X = j => padL + (j - V.entry + DATA.before + 0.5) * bw;
+  const j0 = Math.max(0, V.entry - DATA.before);
+  const avail = H - top - bottom - gap * (isNQ ? 3 : 2);
+  const hs = isNQ ? [0.56, 0.10, 0.14, 0.20] : [0.64, 0.12, 0.24];
+  const panels = []; let y = top;
+  hs.forEach(fr => { panels.push({ y, h: avail * fr }); y += avail * fr + gap; });
+  g.font = '11px system-ui, sans-serif'; g.textBaseline = 'middle';
+  const tfName = tf === 60 ? '1 hour' : tf + ' min';
+  const atEntry = cursor === s.i;
+
+  const title = (p, t) => { g.fillStyle = C.t2; g.textAlign = 'left'; g.fillText(t, padL + 4, p.y + 8); };
+  const frame = p => { g.strokeStyle = C.line; g.lineWidth = 1; g.strokeRect(padL + .5, p.y + .5, plotW, p.h); };
+  const entryLine = p => { g.strokeStyle = '#ffffff88'; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(X(V.entry) + bw / 2, p.y); g.lineTo(X(V.entry) + bw / 2, p.y + p.h); g.stroke(); g.setLineDash([]); };
+
+  // ---- price
+  const P = panels[0];
+  let lo = Infinity, hi = -Infinity;
+  for (let j = j0; j < n; j++) { lo = Math.min(lo, V.l[j]); hi = Math.max(hi, V.h[j]); }
+  [s.stop, s.target].forEach(v => { lo = Math.min(lo, v); hi = Math.max(hi, v); });
+  const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
+  const Y = v => P.y + (hi - v) / (hi - lo) * P.h;
+  frame(P);
+  g.save(); g.beginPath(); g.rect(padL, P.y, W - padL, P.h); g.clip();
+  const lv = s.levels.filter(l => l[0] > lo && l[0] < hi).sort((a, b) => b[0] - a[0]);
+  let lastLabelY = -99;
+  lv.forEach(l => {
+    const yy = Math.round(Y(l[0])) + .5, key = l[2] === 1, hit = l[0] === s.lvl;
+    g.strokeStyle = key ? '#00a888' : '#338ced'; g.globalAlpha = hit ? 1 : .55; g.lineWidth = hit ? 2 : 1;
+    g.setLineDash(key ? [5, 4] : []); g.beginPath(); g.moveTo(padL, yy); g.lineTo(padL + plotW, yy); g.stroke(); g.setLineDash([]);
+    g.globalAlpha = 1;
+    if (yy - lastLabelY > 12) { g.fillStyle = hit ? C.text : C.t2; g.textAlign = 'left'; g.fillText(`${l[1]}  ${l[0].toFixed(S.dec)}`, padL + plotW + 6, yy); lastLabelY = yy; }
+  });
+  for (let j = j0; j < n; j++) {
+    const up = V.c[j] >= V.o[j], x = X(j);
+    g.strokeStyle = g.fillStyle = up ? C.up : C.down; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(Math.round(x) + .5, Y(V.h[j])); g.lineTo(Math.round(x) + .5, Y(V.l[j])); g.stroke();
+    const bt = Y(Math.max(V.o[j], V.c[j])), bh = Math.max(1, Y(Math.min(V.o[j], V.c[j])) - bt);
+    g.fillRect(x - Math.max(1, bw * .35), bt, Math.max(2, bw * .7), bh);
+  }
+  const hline = (v, col, label) => {
+    const yy = Math.round(Y(v)) + .5; g.strokeStyle = col; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(X(V.entry), yy); g.lineTo(padL + plotW, yy); g.stroke();
+    const w = g.measureText(label).width + 8, lx = padL + plotW - w - 4;
+    g.fillStyle = C.surf; g.fillRect(lx, yy - 8, w, 16);
+    g.fillStyle = C.text; g.textAlign = 'left'; g.fillText(label, lx + 4, yy);
+  };
+  hline(s.stop, C.down, `Stop ${s.stop.toFixed(S.dec)}`);
+  hline(s.target, C.up, `Target ${s.target.toFixed(S.dec)}`);
+  g.restore();
+  entryLine(P);
+  const ex = X(V.entry), ey = s.dir === 1 ? Y(V.l[V.entry]) + 12 : Y(V.h[V.entry]) - 12;
+  g.fillStyle = '#fff'; g.beginPath();
+  if (s.dir === 1) { g.moveTo(ex, ey - 7); g.lineTo(ex - 6, ey + 4); g.lineTo(ex + 6, ey + 4); } else { g.moveTo(ex, ey + 7); g.lineTo(ex - 6, ey - 4); g.lineTo(ex + 6, ey - 4); }
+  g.fill();
+  title(P, `${isNQ ? 'Nasdaq futures' : 'Gold futures'} · ${tfName}`);
+  if (atEntry) { g.fillStyle = C.t3; g.textAlign = 'center'; g.fillText(revealed ? 'press Play to watch it unfold' : 'hidden until you decide', X(V.entry) + (padL + plotW - X(V.entry)) / 2, P.y + P.h - 12); }
+  if (revealed && V.exit >= 0) {
+    const xx = X(V.exit), yy = s.res === 'win' ? Y(s.target) : s.res === 'loss' ? Y(s.stop) : Y(S.c[s.exit]);
+    g.strokeStyle = C.surf; g.lineWidth = 2; g.fillStyle = s.res === 'win' ? C.up : s.res === 'loss' ? C.down : C.warn;
+    g.beginPath(); g.arc(xx, yy, 6, 0, 7); g.fill(); g.stroke();
+  }
+
+  // ---- volume
+  const VP = panels[1]; frame(VP);
+  let vmax = 1; for (let j = j0; j < n; j++) vmax = Math.max(vmax, V.v[j]);
+  for (let j = j0; j < n; j++) {
+    const hh = V.v[j] / vmax * (VP.h - 14);
+    g.fillStyle = V.c[j] >= V.o[j] ? C.up : C.down; g.globalAlpha = .8;
+    g.fillRect(X(j) - Math.max(1, bw * .35), VP.y + VP.h - hh, Math.max(2, bw * .7), hh);
+  }
+  g.globalAlpha = 1; entryLine(VP); title(VP, 'Volume');
+
+  // ---- VIX / dollar (own panel, own axis)
+  const XP = panels[2]; frame(XP);
+  let xlo = Infinity, xhi = -Infinity;
+  for (let j = j0; j < n; j++) if (V.x[j] != null) { xlo = Math.min(xlo, V.x[j]); xhi = Math.max(xhi, V.x[j]); }
+  if (xhi > xlo) {
+    const xp = (xhi - xlo) * .12; xlo -= xp; xhi += xp;
+    const YX = v => XP.y + (xhi - v) / (xhi - xlo) * XP.h;
+    g.strokeStyle = C.text; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath(); let st = false;
+    for (let j = j0; j < n; j++) { if (V.x[j] == null) continue; st ? g.lineTo(X(j), YX(V.x[j])) : g.moveTo(X(j), YX(V.x[j])); st = true; }
+    g.stroke();
+    g.fillStyle = C.t2; g.textAlign = 'left';
+    g.fillText(xhi.toFixed(2), padL + plotW + 6, XP.y + 7); g.fillText(xlo.toFixed(2), padL + plotW + 6, XP.y + XP.h - 7);
+    if (V.x[n - 1] != null) { g.fillStyle = C.text; g.fillText(`${S.xname} ${V.x[n - 1].toFixed(2)}`, padL + plotW + 6, Math.min(XP.y + XP.h - 20, Math.max(XP.y + 20, YX(V.x[n - 1])))); }
+  }
+  entryLine(XP); title(XP, `${S.xname} · ${tfName} · normally moves opposite to ${isNQ ? 'the Nasdaq' : 'gold'}`);
+
+  // ---- stocks (% change over the window, one shared axis)
+  const names = Object.keys(S.stocks);
+  if (isNQ) {
+    const SP = panels[3]; frame(SP);
+    const pct = {}; let plo = 0, phi = 0;
+    names.forEach(nm => {
+      const a = V.st[nm]; let base = null; for (let j = j0; j < n && base == null; j++) base = a[j];
+      pct[nm] = []; for (let j = j0; j < n; j++) { const v = a[j] == null || base == null ? null : (a[j] / base - 1) * 100; pct[nm].push(v); if (v != null) { plo = Math.min(plo, v); phi = Math.max(phi, v); } }
+    });
+    const pp = Math.max(.05, (phi - plo) * .12); plo -= pp; phi += pp;
+    const YS = v => SP.y + (phi - v) / (phi - plo) * SP.h;
+    g.strokeStyle = C.line; g.beginPath(); g.moveTo(padL, YS(0)); g.lineTo(padL + plotW, YS(0)); g.stroke();
+    const ends = [];
+    names.forEach((nm, k) => {
+      g.strokeStyle = css(STOCK_COLORS[k]); g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath(); let st = false, lastV = null;
+      pct[nm].forEach((v, q) => { if (v == null) return; const xx = X(j0 + q); st ? g.lineTo(xx, YS(v)) : g.moveTo(xx, YS(v)); st = true; lastV = v; });
+      g.stroke(); if (lastV != null) ends.push({ nm, v: lastV, col: css(STOCK_COLORS[k]) });
+    });
+    ends.sort((a, b) => b.v - a.v); let ly = SP.y + 2;
+    ends.forEach(e => { let yy = Math.max(ly + 7, YS(e.v)); yy = Math.min(yy, SP.y + SP.h - 6); ly = yy + 6;
+      g.fillStyle = e.col; g.fillRect(padL + plotW + 6, yy - 1.5, 10, 3);
+      g.fillStyle = C.text; g.textAlign = 'left'; g.fillText(`${e.nm} ${e.v >= 0 ? '+' : ''}${e.v.toFixed(2)}%`, padL + plotW + 20, yy); });
+    entryLine(SP); title(SP, `Big tech · ${tfName} · % change across this window`);
+  }
+
+  // ---- time axis
+  g.fillStyle = C.t2; g.textAlign = 'center';
+  const every = tf === 5 ? 2 : tf === 15 ? 6 : 24; let lastDay = '', lastX = -99;
+  for (let j = j0; j < n; j++) {
+    const d = new Date(V.t[j] * 1000), hm = fmtH.format(d), hr = +hm.slice(0, 2) % 24;
+    if (hm.endsWith(':00') && hr % every === 0 && X(j) - lastX > 70) {
+      const day = fmtD.format(d); const lbl = day !== lastDay ? `${day} ${hm}` : hm; lastDay = day; lastX = X(j);
+      g.fillText(lbl, X(j), H - 10);
+    }
+  }
+
+  // ---- hover
+  const tip = $('tip');
+  const j = hoverX == null ? -1 : Math.round((hoverX - padL) / bw - .5) - DATA.before + V.entry;
+  if (j >= j0 && j < n) {
+    g.strokeStyle = '#ffffff55'; g.lineWidth = 1; g.beginPath(); g.moveTo(Math.round(X(j)) + .5, top); g.lineTo(Math.round(X(j)) + .5, H - bottom); g.stroke();
+    const f = v => v.toFixed(S.dec);
+    let html = `<b>${fmtT.format(V.t[j] * 1000)} ET</b><br>O ${f(V.o[j])} · H ${f(V.h[j])} · L ${f(V.l[j])} · C ${f(V.c[j])}<br>Volume ${V.v[j].toLocaleString()}`;
+    if (V.x[j] != null) html += `<br>${S.xname} ${V.x[j].toFixed(2)}`;
+    if (isNQ) html += '<br>' + names.map(nm => V.st[nm][j] == null ? '' : `${nm} ${V.st[nm][j].toFixed(2)}`).filter(Boolean).join(' · ');
+    tip.innerHTML = html; tip.style.display = 'block';
+    const tw = tip.offsetWidth; tip.style.left = Math.min(W - tw - 8, Math.max(8, X(j) + 12)) + 'px'; tip.style.top = '28px';
+  } else tip.style.display = 'none';
+
+  $('legend').innerHTML = `<span><i style="background:var(--up)"></i>Up candle / target</span><span><i style="background:var(--down)"></i>Down candle / stop</span>
+    <span><i class="dash" style="border-color:#00a888"></i>Key level</span><span><i style="background:#338ced"></i>4-hour line</span>` +
+    (isNQ ? names.map((nm, k) => `<span><i style="background:var(${STOCK_COLORS[k]})"></i>${nm}</span>`).join('') : '');
+}
+
+// -------------------------------------------------------------- results
+function statRow(label, list) {
+  const n = list.length; if (!n) return `<tr><td>${label}</td><td>0</td><td>–</td><td>–</td><td>–</td></tr>`;
+  const wins = list.filter(s => s.R > 0).length, tot = list.reduce((a, s) => a + s.R, 0);
+  const col = tot > 0 ? 'var(--up)' : tot < 0 ? 'var(--down)' : 'inherit';
+  return `<tr><td>${label}${n < 20 ? ' <span class="muted small">(too few)</span>' : ''}</td><td>${n}</td><td>${(100 * wins / n).toFixed(0)}%</td><td>${(tot / n >= 0 ? '+' : '') + (tot / n).toFixed(2)}R</td><td style="color:${col}">${(tot >= 0 ? '+' : '') + tot.toFixed(1)}R</td></tr>`;
+}
+const table = rows => `<table><thead><tr><th></th><th>Trades</th><th>Winners</th><th>Average</th><th>Total</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+
+function renderResults() {
+  const done = DATA.setups.filter(s => answers[s.id]);
+  const by = d => done.filter(s => answers[s.id].d === d);
+  const take = by('take'), skip = by('skip');
+  const sum = l => l.reduce((a, s) => a + s.R, 0);
+  const tile = (n, l) => `<div class="panel tile"><div class="n">${n}</div><div class="l">${l}</div></div>`;
+  const sign = v => (v >= 0 ? '+' : '') + v.toFixed(1) + 'R';
+  $('tiles').innerHTML = tile(done.length, `reviewed of ${DATA.setups.length}`) + tile(take.length ? sign(sum(take)) : '–', 'total if you took only your "Take" trades') +
+    tile(done.length ? sign(sum(done)) : '–', 'total if every reviewed trade was taken') + tile(skip.length ? sign(-sum(skip)) : '–', 'saved (or lost) by your skips');
+  $('tblDecision').innerHTML = table([statRow('Take', take), statRow('Skip', skip), statRow('Unsure', by('unsure')), statRow('All reviewed', done)]);
+  $('tblReason').innerHTML = table(REASONS.map(r => statRow(r[1], done.filter(s => answers[s.id].reasons.includes(r[0])))));
+  $('tblGrade').innerHTML = table(['A+', 'A', 'B', 'C'].map(gr => statRow(gr, done.filter(s => s.grade === gr))));
+  const kinds = [...new Set(done.map(s => s.lvlName.startsWith('4H') ? '4-hour line' : s.lvlName))].sort();
+  $('tblLevel').innerHTML = table(kinds.map(k => statRow(k, done.filter(s => (s.lvlName.startsWith('4H') ? '4-hour line' : s.lvlName) === k))));
+  $('tblSession').innerHTML = table([['morning', '9:30–12:00 ET'], ['afternoon', '12:00–16:00 ET'], ['overnight', 'Overnight']].map(x => statRow(x[1], done.filter(s => s.session === x[0]))));
+}
+
+// --------------------------------------------------------------- wiring
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
+  ['review', 'results', 'help'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== b.dataset.tab));
+  if (b.dataset.tab === 'results') renderResults();
+  if (b.dataset.tab === 'review') draw();
+});
+['fSym', 'fGrade', 'fHours'].forEach(id => $(id).onchange = applyFilters);
+$('decide').onclick = e => { const b = e.target.closest('button'); if (!b || !queue[pos]) return; draft.d = b.dataset.d; if (revealed) commit(); else renderControls(); };
+$('chips').onclick = e => { const b = e.target.closest('button'); if (!b || !queue[pos]) return; const r = b.dataset.r, k = draft.reasons.indexOf(r); k === -1 ? draft.reasons.push(r) : draft.reasons.splice(k, 1); if (revealed) commit(); else renderControls(); };
+$('note').onchange = () => { if (revealed) commit(); };
+$('reveal').onclick = commit;
+$('play').onclick = () => timer ? stopPlay() : startPlay();
+$('step').onclick = () => { stopPlay(); tick(tf / 5); };
+$('skip').onclick = skipPlay;
+$('replay').onclick = () => { const s = queue[pos]; if (!s || !revealed) return; cursor = s.i; startPlay(); };
+$('tf').onchange = () => { const s = queue[pos], atEnd = s && revealed && !timer && cursor >= Math.min(s.exit, finalLast(s)); tf = +$('tf').value; if (s) { if (atEnd) cursor = finalLast(s); cursor = Math.min(cursor, finalLast(s)); } renderResult(); draw(); };
+$('next').onclick = () => { if (pos < queue.length - 1) { pos++; show(); } };
+window.onblur = () => {};
+$('prev').onclick = () => { if (pos > 0) { pos--; show(); } };
+$('cv').onmousemove = e => { hoverX = e.offsetX; draw(); };
+$('cv').onmouseleave = () => { hoverX = null; draw(); };
+window.onresize = draw;
+document.onkeydown = e => {
+  if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT' || $('tab-review').classList.contains('hidden')) return;
+  const map = { '1': 'take', '2': 'skip', '3': 'unsure' };
+  if (map[e.key] && queue[pos]) { draft.d = map[e.key]; revealed ? commit() : renderControls(); }
+  else if (e.key === 'Enter') { const s = queue[pos]; if (!revealed) commit(); else if (s && cursor < Math.min(s.exit, finalLast(s))) skipPlay(); else $('next').click(); }
+  else if (e.key === ' ') { e.preventDefault(); if (revealed) (timer ? stopPlay() : startPlay()); }
+  else if (e.key === 'ArrowRight') $('next').click();
+  else if (e.key === 'ArrowLeft') $('prev').click();
+};
+$('export').onclick = () => {
+  const rows = DATA.setups.filter(s => answers[s.id]).map(s => ({ id: s.id, sym: s.sym, dir: s.dir, grade: s.grade, level: s.lvlName, session: s.session, result: s.res, R: s.R, ...answers[s.id] }));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ exported: new Date().toISOString(), built: DATA.built, answers: rows }, null, 1)], { type: 'application/json' }));
+  a.download = 'socrates-review-answers.json'; a.click();
+};
+$('reset').onclick = () => { if (confirm('Delete every answer you have given? This cannot be undone.')) { answers = {}; save(); applyFilters(); renderResults(); } };
+$('built').textContent = `Built ${DATA.built}. Data from ${fmtD.format(DATA.from * 1000)} to ${fmtD.format(DATA.to * 1000)}. ${DATA.setups.length} setups to review, ${DATA.heldBack} held back.`;
+applyFilters();
+</script>
+</body>
+</html>

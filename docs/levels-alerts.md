@@ -42,7 +42,15 @@ The payload uses schema 1.0 with `setup_type` "F", so the existing n8n workflow,
 
 ## Status (9 December 2026)
 
+- Alert hours on the live alerts are set to "All hours" (the script default is still 9:30-12:00 ET).
+- A confirmation only counts while that market is trading. Overnight the stock market is closed, so the best Nasdaq grade is A (VIX + volume); while VIX is closed too, every alert is a C. Before this fix, stale closing values were being counted overnight.
+- First real alert fired and reached Telegram on 9 December at 14:55 ET.
+
 - Alerts are live on NQ1! and GC1!, 5-minute. They expire 8 January 2027 and need renewing then.
 - A test payload went through n8n, Supabase and Telegram successfully.
 - Not yet seen: a real alert firing from TradingView on its own.
 - Running it alongside the Confluence Alert Engine on the same chart sends both sets of alerts. The engine has no alert set up at present.
+
+## Trade review tool
+
+`python review/build_review.py` downloads ~60 days of 5-minute data from Yahoo Finance, re-creates these rules in Python, and writes `review/review.html`. Open that file in a browser. Each setup is shown up to the alert bar only; you choose Take / Skip / Unsure with reasons, then play it forward bar by bar. The Results tab scores your decisions and reasons. Half of all setups are held back (see `review/data/setups_all.csv`, column `set`) so rules from the review can be tested on unseen trades. Yahoo data differs slightly from TradingView, so setups are close to, not identical with, live alerts.

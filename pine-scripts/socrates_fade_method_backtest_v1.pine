@@ -87,8 +87,10 @@ g_x = "5. Exits"
 i_tgtMode    = input.string("Scalp", "Target", options=["Scalp", "Next level", "Whichever is nearer"], group=g_x)
 i_tgtK       = input.float(0.20, "Scalp target (x 1H ATR)", minval=0.02, step=0.05, group=g_x)
 i_minTgtK    = input.float(0.10, "Next level must be at least (x 1H ATR) away", minval=0.0, step=0.05, group=g_x)
+i_minRR      = input.float(0.0, "Next level must also be at least (x risk) away, 0 = off", minval=0.0, step=0.25, group=g_x)
+i_fallbackR  = input.float(2.0, "Next-level mode: target if no level qualifies (x risk)", minval=0.25, step=0.25, group=g_x)
 i_lineBufK   = input.float(0.10, "Exit on a 5m close beyond the level by (x 1H ATR)", minval=0.0, step=0.05, group=g_x)
-i_stopMode   = input.string("Distance from entry", "Stop placement", options=["Distance from entry", "Beyond the level"], group=g_x, tooltip="Beyond the level = just past the level and the rejection wick, the way he describes his stop.")
+i_stopMode   = input.string("Distance from entry", "Stop placement", options=["Distance from entry", "Beyond the level", "Tight at the level"], group=g_x, tooltip="Beyond the level = just past the level and the rejection wick. Tight at the level = just past the level itself, ignoring the wick.")
 i_hardK      = input.float(0.50, "Stop distance from entry (x 1H ATR)", minval=0.05, step=0.05, group=g_x)
 i_lvlStopK   = input.float(0.05, "Stop buffer beyond the level/wick (x 1H ATR)", minval=0.0, step=0.01, group=g_x)
 i_exitX      = input.bool(false, "Exit when VIX / dollar turns back against the trade", group=g_x)
@@ -321,23 +323,27 @@ if sigDir != 0 and barstate.isconfirmed
                         bump(fDay, k)
                         isLong = sigDir == 1
                         scalp  = i_tgtK * atr1
+                        float hard = isLong ? close - i_hardK * atr1 : close + i_hardK * atr1
+                        if i_stopMode == "Beyond the level"
+                            hard := isLong ? math.min(sigL, loN) - i_lvlStopK * atr1 : math.max(sigL, hiN) + i_lvlStopK * atr1
+                        if i_stopMode == "Tight at the level"
+                            hard := isLong ? sigL - i_lvlStopK * atr1 : sigL + i_lvlStopK * atr1
+                        risk = math.abs(close - hard)
+                        minDist = math.max(i_minTgtK * atr1, i_minRR * risk)
                         // nearest other level in the trade direction
                         float nxt = na
                         for i = 0 to array.size(lv) - 1
                             L = array.get(lv, i)
-                            if isLong and L - close >= i_minTgtK * atr1 and (na(nxt) or L < nxt)
+                            if isLong and L - close >= minDist and (na(nxt) or L < nxt)
                                 nxt := L
-                            if not isLong and close - L >= i_minTgtK * atr1 and (na(nxt) or L > nxt)
+                            if not isLong and close - L >= minDist and (na(nxt) or L > nxt)
                                 nxt := L
                         scalpPx = isLong ? close + scalp : close - scalp
                         float tgt = scalpPx
-                        if i_tgtMode == "Next level" and not na(nxt)
-                            tgt := nxt
+                        if i_tgtMode == "Next level"
+                            tgt := not na(nxt) ? nxt : isLong ? close + i_fallbackR * risk : close - i_fallbackR * risk
                         if i_tgtMode == "Whichever is nearer" and not na(nxt)
                             tgt := isLong ? math.min(scalpPx, nxt) : math.max(scalpPx, nxt)
-                        float hard = isLong ? close - i_hardK * atr1 : close + i_hardK * atr1
-                        if i_stopMode == "Beyond the level"
-                            hard := isLong ? math.min(sigL, loN) - i_lvlStopK * atr1 : math.max(sigL, hiN) + i_lvlStopK * atr1
                         id = (isLong ? "L" : "S") + str.tostring(bar_index)
                         strategy.entry(id, isLong ? strategy.long : strategy.short, qty=i_contracts)
                         strategy.exit("X" + id, from_entry=id, stop=hard, limit=tgt, comment_profit="Target", comment_loss="Disaster stop")

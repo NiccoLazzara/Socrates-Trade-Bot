@@ -2,7 +2,7 @@
 
 What has been tested so far and what it showed. Newest findings first. All runs: TradingView Strategy Tester, 5-minute chart, 1 contract, $2.25 commission per side, 1 tick slippage. Run date: 9 December 2026.
 
-**Bottom line:** no mechanical version tested so far has an edge. The best one wins about 71–80% of the time and still loses money over 14 years, because an average loss is more than twice an average win.
+**Bottom line:** no mechanical version tested so far has an edge. The scalp versions win about 71–80% of the time and still lose money over 14 years, because an average loss is more than twice an average win. Flipping the payoff (small losses, large wins) also loses. The entry itself has no measurable edge.
 
 ## How to judge a result
 
@@ -22,6 +22,10 @@ Built from his live-trading streams (see `docs/transcripts/youtube_auto_captions
 | GC1! | Default | 4,007 | 71.1% | 0.89 | -39,001 | -57,638 |
 | NQ1! | Stop "Beyond the level" | 4,085 | 80.0% | 0.89 | -58,268 | -70,827 |
 | GC1! | Stop "Beyond the level" | 3,934 | 73.9% | 0.88 | -44,033 | -53,832 |
+| NQ1! | Flipped payoff (see below) | 3,371 | 32.6% | 0.96 | -57,837 | -135,669 |
+| GC1! | Flipped payoff (see below) | 3,390 | 34.1% | 0.95 | -38,797 | -77,814 |
+
+**Flipped payoff** = stop "Tight at the level", target "Next level" at least 1.5x risk away, no time limit. It wins about a third of the time with large winners. Profit factor is closer to 1.0 than the scalp versions, but it still loses after costs and the drawdowns are far larger.
 
 Not checked: how far back 5-minute VIX, DXY and stock data go. Early years may have run with a weaker trigger.
 
@@ -74,6 +78,5 @@ NQ1!, chart window only.
 
 ## Not yet tried
 
-- Opposite payoff shape: same levels and entry, hold to the next level, stop close to the level.
 - "VIX at its own daily level" (the switch exists in the fade script, off by default).
 - Second/third touch preference; skipping news days, Mondays and Friday afternoons.

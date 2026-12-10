@@ -80,6 +80,7 @@
     <label>Grade <select id="fGrade"><option value="B">B and better</option><option value="A">A and better</option><option value="all">All (incl. C)</option></select></label>
     <label>Chart <select id="tf"><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 hour</option></select></label>
     <label>Signal <select id="fKind"><option value="all">Both</option><option value="W">Early wick</option><option value="F">Full turn</option></select></label>
+    <label>Level <select id="fLvl"><option value="all">All</option><option value="1">Key levels</option><option value="0">4-hour lines</option></select></label>
     <label>Hours <select id="fHours"><option value="all">All</option><option value="morning">9:30–12:00 ET</option><option value="rth">9:30–16:00 ET</option><option value="overnight">Overnight only</option></select></label>
   </div>
 </header>
@@ -218,11 +219,12 @@ function whyHtml(s, S) {
 }
 
 function applyFilters() {
-  const sym = $('fSym').value, g = $('fGrade').value, hrs = $('fHours').value, kind = $('fKind').value;
+  const sym = $('fSym').value, g = $('fGrade').value, hrs = $('fHours').value, kind = $('fKind').value, lvl = $('fLvl').value;
   const rank = { 'C': 0, 'B': 1, 'A': 2, 'A+': 3 };
   queue = DATA.setups.filter(s =>
     (sym === 'all' || s.sym === sym) &&
     (kind === 'all' || s.kind === kind) &&
+    (lvl === 'all' || String(s.isKey) === lvl) &&
     (g === 'all' || rank[s.grade] >= rank[g]) &&
     (hrs === 'all' || (hrs === 'morning' && s.session === 'morning') || (hrs === 'rth' && s.session !== 'overnight') || (hrs === 'overnight' && s.session === 'overnight')));
   const firstOpen = queue.findIndex(s => !answers[s.id]);
@@ -513,8 +515,9 @@ function renderResults() {
   $('tblDecision').innerHTML = table([statRow('Take', take), statRow('Skip', skip), statRow('Unsure', by('unsure')), statRow('All reviewed', done)]);
   $('tblReason').innerHTML = table(REASONS.map(r => statRow(r[1], done.filter(s => answers[s.id].reasons.includes(r[0])))));
   $('tblGrade').innerHTML = table(['A+', 'A', 'B', 'C'].map(gr => statRow(gr, done.filter(s => s.grade === gr))));
-  const kinds = [...new Set(done.map(s => s.lvlName.startsWith('4H') ? '4-hour line' : s.lvlName))].sort();
-  $('tblLevel').innerHTML = table(kinds.map(k => statRow(k, done.filter(s => (s.lvlName.startsWith('4H') ? '4-hour line' : s.lvlName) === k))));
+  const lvlKind = s => s.lvlName.startsWith('4H') ? '4-hour line' : s.lvlName;
+  const kinds = [...new Set(done.map(lvlKind))].sort();
+  $('tblLevel').innerHTML = table(kinds.map(k => statRow(k, done.filter(s => lvlKind(s) === k))));
   $('tblKind').innerHTML = table([['W', 'Early wick'], ['F', 'Full turn']].map(x => statRow(x[1], done.filter(s => s.kind === x[0]))));
   $('tblSession').innerHTML = table([['morning', '9:30–12:00 ET'], ['afternoon', '12:00–16:00 ET'], ['overnight', 'Overnight']].map(x => statRow(x[1], done.filter(s => s.session === x[0]))));
 }
@@ -526,7 +529,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   if (b.dataset.tab === 'results') renderResults();
   if (b.dataset.tab === 'review') draw();
 });
-['fSym', 'fGrade', 'fHours', 'fKind'].forEach(id => $(id).onchange = applyFilters);
+['fSym', 'fGrade', 'fHours', 'fKind', 'fLvl'].forEach(id => $(id).onchange = applyFilters);
 $('decide').onclick = e => { const b = e.target.closest('button'); if (!b || !queue[pos]) return; draft.d = b.dataset.d; if (revealed) commit(); else renderControls(); };
 $('chips').onclick = e => { const b = e.target.closest('button'); if (!b || !queue[pos]) return; const r = b.dataset.r, k = draft.reasons.indexOf(r); k === -1 ? draft.reasons.push(r) : draft.reasons.splice(k, 1); if (revealed) commit(); else renderControls(); };
 $('note').onchange = () => { if (revealed) commit(); };

@@ -13,7 +13,12 @@
 //  What it draws:
 //    • Daily open, previous-day high/low, Monday high/low, weekly open,
 //      previous-week high/low
-//    • Multi-touch 4-hour lines drawn on candle bodies (his "blue lines")
+//    • Multi-touch 4-hour lines drawn on candle bodies (his "blue lines").
+//      They are built inside the 4-hour timeframe, so they use months of
+//      history even on a 5-minute chart, and a line is kept for as long as
+//      price keeps turning at it.
+//    • Multi-touch 1-hour lines (purple). Drawn for reference only: they do
+//      not trigger alerts unless you switch that on in the settings.
 //
 //  When it alerts (longs and shorts are mirrors):
 //    1. Price comes into a level and turns on this chart's timeframe.
@@ -54,11 +59,17 @@ i_usePW      = input.bool(true, "Previous-week high / low", group=g_l)
 i_useLines   = input.bool(true, "4H body lines (multi-touch)", group=g_l)
 i_pivN       = input.int(3,     "4H pivot strength (bars each side)", minval=1, group=g_l)
 i_clusterK   = input.float(0.25,"Merge 4H pivots within (x 4H ATR)", minval=0.01, step=0.05, group=g_l)
-i_minTouches = input.int(2,     "Min touches for a 4H line", minval=1, group=g_l)
-i_maxLevels  = input.int(40,    "Max 4H lines tracked", minval=5, maxval=100, group=g_l)
+i_minTouches = input.int(3,     "Min touches for a 4H line", minval=1, group=g_l)
+i_maxLevels  = input.int(100,    "Max turning-point groups tracked (per timeframe)", minval=5, maxval=100, group=g_l)
+i_look4      = input.int(1600,   "4H lines: forget a line not touched for (4H bars)", minval=20, group=g_l, tooltip="1600 four-hour bars is about a year.")
+i_use1H      = input.bool(true, "1H body lines (multi-touch)", group=g_l)
+i_minT1      = input.int(3,     "Min touches for a 1H line", minval=1, group=g_l)
+i_look1      = input.int(345,   "1H lines: forget a line not touched for (1H bars)", minval=20, group=g_l, tooltip="345 one-hour bars is about three weeks.")
+i_alert1H    = input.bool(false,"1H lines can trigger alerts", group=g_l, tooltip="Off: 1H lines are drawn only.")
 i_showLabels = input.bool(true, "Label the levels", group=g_l)
 i_colKey     = input.color(color.new(color.aqua, 20),   "Key level colour", group=g_l)
 i_colLine    = input.color(color.new(color.blue, 10),   "4H line colour", group=g_l)
+i_col1H      = input.color(color.new(color.purple, 10), "1H line colour", group=g_l)
 
 g_s = "2. Turn at a level"
 i_tolK       = input.float(0.10, "Touch zone around a level (x 1H ATR)", minval=0.01, step=0.01, group=g_s)
@@ -106,37 +117,67 @@ f_monday() =>
 [dOpen, pdH, pdL] = request.security(syminfo.tickerid, "D", [open, high[1], low[1]], lookahead=barmerge.lookahead_on)
 [monH, monL]      = request.security(syminfo.tickerid, "D", f_monday(), lookahead=barmerge.lookahead_on)
 [wOpen, pwH, pwL] = request.security(syminfo.tickerid, "W", [open, high[1], low[1]], lookahead=barmerge.lookahead_on)
-[ph4, pl4, atr4]  = request.security(syminfo.tickerid, "240", [ta.pivothigh(math.max(open, close), i_pivN, i_pivN)[1], ta.pivotlow(math.min(open, close), i_pivN, i_pivN)[1], ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
 atr1              = request.security(syminfo.tickerid, "60", ta.atr(14)[1], lookahead=barmerge.lookahead_on)
-new4 = ta.change(time("240")) != 0
 
 // ----- 4H body lines -----
-var lvP = array.new_float(0)
-var lvT = array.new_int(0)
-
-addPivot(float p, float tol) =>
+// These functions run inside the 4-hour timeframe (see request.security below),
+// so they see that timeframe's full history, not just the bars loaded on this chart.
+// Every value is taken from the previous, finished bar, so nothing repaints.
+f_addPivot(float[] P, int[] T, int[] B, float p, float tol, int maxL) =>
     int found = -1
-    if array.size(lvP) > 0
-        for i = 0 to array.size(lvP) - 1
-            if found == -1 and math.abs(array.get(lvP, i) - p) <= tol
+    if array.size(P) > 0
+        for i = 0 to array.size(P) - 1
+            if found == -1 and math.abs(array.get(P, i) - p) <= tol
                 found := i
     if found >= 0
-        t = array.get(lvT, found)
-        array.set(lvP, found, (array.get(lvP, found) * t + p) / (t + 1))
-        array.set(lvT, found, t + 1)
+        t = array.get(T, found)
+        array.set(P, found, (array.get(P, found) * t + p) / (t + 1))
+        array.set(T, found, t + 1)
+        array.set(B, found, bar_index)
     else
-        array.push(lvP, p)
-        array.push(lvT, 1)
-        if array.size(lvP) > i_maxLevels
-            array.shift(lvP)
-            array.shift(lvT)
+        array.push(P, p)
+        array.push(T, 1)
+        array.push(B, bar_index)
+        if array.size(P) > maxL
+            // full: drop the weakest group (fewest touches, then the oldest)
+            int w = 0
+            for i = 1 to array.size(P) - 1
+                if array.get(T, i) < array.get(T, w) or (array.get(T, i) == array.get(T, w) and array.get(B, i) < array.get(B, w))
+                    w := i
+            array.remove(P, w)
+            array.remove(T, w)
+            array.remove(B, w)
     found
 
-if new4 and not na(atr4)
-    if not na(ph4)
-        addPivot(ph4, i_clusterK * atr4)
-    if not na(pl4)
-        addPivot(pl4, i_clusterK * atr4)
+f_bodyLines(int pivN, float clusterK, int minT, int maxL, int look) =>
+    var P = array.new_float(0)
+    var T = array.new_int(0)
+    var B = array.new_int(0)
+    ph = ta.pivothigh(math.max(open, close), pivN, pivN)[1]
+    pl = ta.pivotlow(math.min(open, close), pivN, pivN)[1]
+    a  = ta.atr(14)[1]
+    if not na(a)
+        if not na(ph)
+            f_addPivot(P, T, B, ph, clusterK * a, maxL)
+        if not na(pl)
+            f_addPivot(P, T, B, pl, clusterK * a, maxL)
+    if array.size(P) > 0
+        for i = array.size(P) - 1 to 0
+            if bar_index - array.get(B, i) > look
+                array.remove(P, i)
+                array.remove(T, i)
+                array.remove(B, i)
+    outP = array.new_float(0)
+    outT = array.new_int(0)
+    if array.size(P) > 0
+        for i = 0 to array.size(P) - 1
+            if array.get(T, i) >= minT
+                array.push(outP, array.get(P, i))
+                array.push(outT, array.get(T, i))
+    [outP, outT]
+
+[l4P, l4T] = request.security(syminfo.tickerid, "240", f_bodyLines(i_pivN, i_clusterK, i_minTouches, i_maxLevels, i_look4), lookahead=barmerge.lookahead_on)
+[l1P, l1T] = request.security(syminfo.tickerid, "60",  f_bodyLines(i_pivN, i_clusterK, i_minT1, i_maxLevels, i_look1), lookahead=barmerge.lookahead_on)
 
 // ----- All active levels this bar (price + name) -----
 lv   = array.new_float(0)
@@ -160,10 +201,31 @@ if i_usePW
     addLv(pwH, "prev_week_high")
     addLv(pwL, "prev_week_low")
 nKey = array.size(lv)
-if i_useLines and array.size(lvP) > 0
-    for i = 0 to array.size(lvP) - 1
-        if array.get(lvT, i) >= i_minTouches
-            addLv(array.get(lvP, i), "4h_line_" + str.tostring(array.get(lvT, i)) + "_touches")
+if i_useLines and not na(l4P)
+    if array.size(l4P) > 0
+        for i = 0 to array.size(l4P) - 1
+            addLv(array.get(l4P, i), "4h_line_" + str.tostring(array.get(l4T, i)) + "_touches")
+n4 = array.size(lv) - nKey
+// 1H lines: skipped where a 4H line already sits. They join the alert levels
+// only when switched on; otherwise they are drawn and nothing else.
+lv1   = array.new_float(0)
+lv1Nm = array.new_string(0)
+if i_use1H and not na(l1P) and not na(atr1)
+    if array.size(l1P) > 0
+        for i = 0 to array.size(l1P) - 1
+            p1 = array.get(l1P, i)
+            bool dup = false
+            if n4 > 0
+                for j = nKey to nKey + n4 - 1
+                    if math.abs(array.get(lv, j) - p1) <= i_tolK * atr1
+                        dup := true
+            if not dup
+                array.push(lv1, p1)
+                array.push(lv1Nm, "1h_line_" + str.tostring(array.get(l1T, i)) + "_touches")
+n1 = array.size(lv1)
+if i_alert1H and n1 > 0
+    for i = 0 to n1 - 1
+        addLv(array.get(lv1, i), array.get(lv1Nm, i))
 
 // ----- Turn at a level -----
 tol  = i_tolK  * nz(atr1)
@@ -429,11 +491,17 @@ if lastBar
     if array.size(lv) > 0
         for i = 0 to array.size(lv) - 1
             isKey = i < nKey
-            c = isKey ? i_colKey : i_colLine
+            c = isKey ? i_colKey : i < nKey + n4 ? i_colLine : i_col1H
             p = array.get(lv, i)
             array.push(drawnL, line.new(bar_index - 1, p, bar_index, p, extend=extend.both, color=c, width=isKey ? 1 : 2, style=isKey ? line.style_dashed : line.style_solid))
             if i_showLabels
                 array.push(drawnT, label.new(bar_index + 8, p, prettyNm(array.get(lvNm, i)), style=label.style_label_left, color=color.new(color.black, 100), textcolor=c, size=size.small))
+    if not i_alert1H and n1 > 0
+        for i = 0 to n1 - 1
+            p = array.get(lv1, i)
+            array.push(drawnL, line.new(bar_index - 1, p, bar_index, p, extend=extend.both, color=i_col1H, width=1, style=line.style_solid))
+            if i_showLabels
+                array.push(drawnT, label.new(bar_index + 8, p, prettyNm(array.get(lv1Nm, i)), style=label.style_label_left, color=color.new(color.black, 100), textcolor=i_col1H, size=size.small))
 
 tblPos = i_tblPos == "Bottom left" ? position.bottom_left : i_tblPos == "Top right" ? position.top_right : i_tblPos == "Top left" ? position.top_left : position.bottom_right
 var table tbl = table.new(tblPos, 2, 8, border_width=1)
@@ -460,7 +528,7 @@ if lastBar and i_showTable
     cell(0, 5, "Volume (" + str.tostring(i_volBars) + " bars)", fb)
     cell(1, 5, str.tostring(math.round(bullPct)) + "% buy / " + str.tostring(math.round(bearPct)) + "% sell", bullPct >= i_volPct ? gn : bearPct >= i_volPct ? rd : fb)
     cell(0, 7, "Levels drawn", fb)
-    cell(1, 7, str.tostring(nKey) + " key + " + str.tostring(array.size(lv) - nKey) + " 4H lines", fb)
+    cell(1, 7, str.tostring(nKey) + " key + " + str.tostring(n4) + " 4H + " + str.tostring(n1) + " 1H", fb)
     cell(0, 6, "This bar", fb)
     cell(1, 6, sigDir == 0 ? "no turn at a level" : (sigDir == 1 ? "LONG " : "SHORT ") + (sigType == "W" ? "wick" : "turn") + " · grade " + grade + (hoursOk ? "" : " · outside alert hours"), sigDir == 1 ? gn : sigDir == -1 ? rd : fb)
 

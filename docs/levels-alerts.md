@@ -17,7 +17,7 @@
 
 | Grade | Means | Telegram |
 |---|---|---|
-| C | Turn at a level, VIX/dollar not confirming | Stored only |
+| C | Turn at a level, VIX/dollar not confirming | Silent message (was stored only until 10 December) |
 | B | + VIX/dollar turning the other way | Silent message |
 | A | + one more (big tech agreeing, or volume on the trade side) | Message |
 | A+ | + everything available | Message |
@@ -66,3 +66,15 @@ The payload uses schema 1.0 with `setup_type` "F", so the existing n8n workflow,
 ## Trade review tool
 
 `python review/build_review.py` downloads ~60 days of 5-minute data from Yahoo Finance, re-creates these rules in Python, and writes `review/review.html`. Open that file in a browser. Each setup is shown up to the alert bar only; you choose Take / Skip / Unsure with reasons, then play it forward bar by bar. The Results tab scores your decisions and reasons. Half of all setups are held back (see `review/data/setups_all.csv`, column `set`) so rules from the review can be tested on unseen trades. Yahoo data differs slightly from TradingView, so setups are close to, not identical with, live alerts.
+
+## How the 4-hour lines are built
+
+- **4-hour lines (blue).** Turning points of 4-hour candle bodies are grouped
+  when they sit within a quarter of the average 4-hour range. A group with three
+  or more turns becomes a line. The lines are built inside the 4-hour
+  timeframe, so they use months of history even on a 5-minute chart. A line is
+  forgotten once price has not turned at it for 1600 four-hour bars (about a year).
+- **1-hour lines (purple).** Same rule on 1-hour candles, three or more turns,
+  forgotten after 345 one-hour bars (about three weeks). They are drawn only.
+  They do not trigger alerts unless "1H lines can trigger alerts" is switched
+  on in the settings.

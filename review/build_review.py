@@ -29,7 +29,8 @@ DATA = HERE / "data"
 TZ = "America/New_York"
 
 # ---- indicator settings (defaults of socrates_levels_alerts_v1.pine) ----
-PIV_N, CLUSTER_K, MIN_TOUCHES, MAX_LEVELS = 3, 0.25, 2, 40
+PIV_N, CLUSTER_K, MIN_TOUCHES, MAX_LEVELS = 3, 0.25, 3, 100
+LOOK_4H = 1600            # 4H bars before an untouched line is forgotten
 TOL_K, OVER_K, TOUCH_BARS, APPR_BARS = 0.10, 0.20, 3, 6
 X_BARS, MIN_STOCKS, VOL_BARS, VOL_PCT = 2, 3, 3, 55.0
 COOLDOWN, STOP_BUF_K = 6, 0.05
@@ -110,42 +111,44 @@ def resample(df: pd.DataFrame, key: pd.Index) -> pd.DataFrame:
                          "c": g["c"].last(), "v": g["v"].sum()})
 
 
-def four_hour_lines(h1: pd.DataFrame) -> list[tuple[pd.Timestamp, list[tuple[float, int]]]]:
-    """Timeline of the 4H body-line list: (4H bar start in shifted wall time, [(price, touches)...])."""
-    b4 = resample(h1, wall(h1.index).floor("4h"))
-    atr4 = rma_atr(b4).to_numpy()
-    top = np.maximum(b4["o"], b4["c"]).to_numpy()
-    bot = np.minimum(b4["o"], b4["c"]).to_numpy()
-    n = len(b4)
-    lv_p: list[float] = []
-    lv_t: list[int] = []
+def body_lines(bars: pd.DataFrame, min_touches: int, look: int) -> list[tuple[pd.Timestamp, list[tuple[float, int]]]]:
+    """Timeline of the body-line list for one timeframe: (bar start, [(price, touches)...]).
+
+    Mirrors f_bodyLines in the indicator: turning points of candle bodies are grouped
+    when they sit within CLUSTER_K x ATR of each other; a group not touched for
+    `look` bars is forgotten; when full, the weakest group is dropped.
+    """
+    atr = rma_atr(bars).to_numpy()
+    top = np.maximum(bars["o"], bars["c"]).to_numpy()
+    bot = np.minimum(bars["o"], bars["c"]).to_numpy()
+    n = len(bars)
+    lv: list[list] = []          # [price, touches, last-touch bar]
     timeline = []
 
-    def add(p: float, tol: float) -> None:
-        for i, q in enumerate(lv_p):
-            if abs(q - p) <= tol:
-                t = lv_t[i]
-                lv_p[i] = (q * t + p) / (t + 1)
-                lv_t[i] = t + 1
+    def add(p: float, tol: float, k: int) -> None:
+        for g in lv:
+            if abs(g[0] - p) <= tol:
+                g[0] = (g[0] * g[1] + p) / (g[1] + 1)
+                g[1] += 1
+                g[2] = k
                 return
-        lv_p.append(p)
-        lv_t.append(1)
-        if len(lv_p) > MAX_LEVELS:
-            lv_p.pop(0)
-            lv_t.pop(0)
+        lv.append([p, 1, k])
+        if len(lv) > MAX_LEVELS:
+            lv.remove(min(lv, key=lambda g: (g[1], g[2])))
 
     for k in range(n):
-        # At the open of 4H bar k the indicator sees the pivot test made on bar k-1:
+        # At the open of bar k the indicator sees the pivot test made on bar k-1:
         # pivot candidate is bar k-1-PIV_N, confirmed by PIV_N bars either side.
         j = k - 1
         c = j - PIV_N
-        if c - PIV_N >= 0 and not math.isnan(atr4[j]):
+        if c - PIV_N >= 0 and not math.isnan(atr[j]):
             win = slice(c - PIV_N, c + PIV_N + 1)
             if top[c] == top[win].max() and (top[win] == top[c]).sum() == 1:
-                add(float(top[c]), CLUSTER_K * atr4[j])
+                add(float(top[c]), CLUSTER_K * atr[j], k)
             if bot[c] == bot[win].min() and (bot[win] == bot[c]).sum() == 1:
-                add(float(bot[c]), CLUSTER_K * atr4[j])
-        timeline.append((b4.index[k], [(p, t) for p, t in zip(lv_p, lv_t) if t >= MIN_TOUCHES]))
+                add(float(bot[c]), CLUSTER_K * atr[j], k)
+        lv[:] = [g for g in lv if k - g[2] <= look]
+        timeline.append((bars.index[k], [(g[0], g[1]) for g in lv if g[1] >= min_touches]))
     return timeline
 
 
@@ -182,7 +185,7 @@ def detect(key: str, raw: dict) -> tuple[dict, list[dict]]:
     atr1 = a1.reindex(df.index.tz_localize(None).floor("h"), method="ffill").to_numpy()
 
     # 4H lines active at each bar
-    tl = four_hour_lines(h1)
+    tl = body_lines(resample(h1, wall(h1.index).floor("4h")), MIN_TOUCHES, LOOK_4H)
     tl_t = np.array([t.value for t, _ in tl])
     bin4 = np.array([t.value for t in w.floor("4h")])
     tl_i = np.searchsorted(tl_t, bin4, side="right") - 1
@@ -228,7 +231,7 @@ def detect(key: str, raw: dict) -> tuple[dict, list[dict]]:
 
     setups = []
     # each signal type keeps its own cooldown, as in the indicator
-    last = {("F", 1): -10**9, ("F", -1): -10**9, ("W", 1): -10**9, ("W", -1): -10**9}
+    last: dict = {}
     for i in range(max(APPR_BARS, 20), n):
         a = atr1[i]
         if math.isnan(a) or a <= 0 or math.isnan(pw_h[i]) or tl_i[i] < 0:
@@ -243,86 +246,90 @@ def detect(key: str, raw: dict) -> tuple[dict, list[dict]]:
         turn_up = c[i] > o[i] and c[i] > c[i - 1]
         if not (turn_dn or turn_up or wick_dn[i] or wick_up[i]):
             continue
-        sig = wsig = None
-        for L, nm, isk in levels:
-            short_ok = turn_dn and c[i - APPR_BARS] < L - tol and L - tol <= hi_n[i] <= L + over and c[i] < L
-            long_ok = turn_up and c[i - APPR_BARS] > L + tol and L - over <= lo_n[i] <= L + tol and c[i] > L
-            if (short_ok or long_ok) and (sig is None or abs(c[i] - L) < abs(c[i] - sig[1])):
-                sig = (1 if long_ok else -1, L, nm, isk)
-            # early signal: this candle itself touched the level and closed back off it with a long wick
-            w_short = wick_dn[i] and c[i - APPR_BARS] < L - tol and L - tol <= h[i] <= L + over and c[i] < L
-            w_long = wick_up[i] and c[i - APPR_BARS] > L + tol and L - over <= l[i] <= L + tol and c[i] > L
-            if (w_short or w_long) and (wsig is None or abs(c[i] - L) < abs(c[i] - wsig[1])):
-                wsig = (1 if w_long else -1, L, nm, isk)
-        kind = "F"
-        if sig is None:
-            sig, kind = wsig, "W"
-        if sig is None:
-            continue
-        sdir, L, nm, isk = sig
-        if i - last[(kind, sdir)] <= COOLDOWN:
-            continue
-        last[(kind, sdir)] = i
-        is_long = sdir == 1
-        x_ok = bool(x_dn[i] if is_long else x_up[i])
-        stocks_ok = bool(m["index"] and ((up[i] if is_long else dn[i]) >= MIN_STOCKS))
-        vol_ok = bool((bull[i] if is_long else 100 - bull[i]) >= VOL_PCT)
-        extras = int(stocks_ok) + int(vol_ok)
-        grade = "C"
-        if x_ok:
-            grade = "A+" if extras >= (2 if m["index"] else 1) else "A" if extras >= 1 else "B"
-        stop = (min(L, lo_n[i]) - STOP_BUF_K * a) if is_long else (max(L, hi_n[i]) + STOP_BUF_K * a)
-        ahead = sorted(((p - c[i]) if is_long else (c[i] - p), p) for p, _, _ in levels)
-        ahead = [p for dist, p in ahead if dist >= tol]
-        t1 = ahead[0] if ahead else None
-        t2 = ahead[1] if len(ahead) > 1 else None
-        risk = abs(c[i] - stop)
-        if risk <= 0:
-            continue
-        target = t1 if t1 is not None else c[i] + sdir * FALLBACK_R * risk
 
-        # what happened next (stop is checked first inside a bar: the cautious reading)
-        res, exit_i, r_mult, mfe, mae = "timeout", min(i + MAX_HOLD, n - 1), 0.0, 0.0, 0.0
-        for j in range(i + 1, min(i + MAX_HOLD, n - 1) + 1):
-            fav = (h[j] - c[i]) if is_long else (c[i] - l[j])
-            adv = (c[i] - l[j]) if is_long else (h[j] - c[i])
-            hit_stop = l[j] <= stop if is_long else h[j] >= stop
-            hit_tgt = h[j] >= target if is_long else l[j] <= target
-            mae = max(mae, adv / risk)
-            if hit_stop:
-                res, exit_i, r_mult = "loss", j, -1.0
-                break
-            mfe = max(mfe, fav / risk)
-            if hit_tgt:
-                res, exit_i, r_mult = "win", j, abs(target - c[i]) / risk
-                break
-        else:
-            r_mult = sdir * (c[exit_i] - c[i]) / risk
-        if i + MAX_HOLD > n - 1 and res == "timeout":
-            continue  # too close to the end of the data to know the outcome
+        def find(cands):
+            sig = wsig = None
+            for L, nm, isk in cands:
+                short_ok = turn_dn and c[i - APPR_BARS] < L - tol and L - tol <= hi_n[i] <= L + over and c[i] < L
+                long_ok = turn_up and c[i - APPR_BARS] > L + tol and L - over <= lo_n[i] <= L + tol and c[i] > L
+                if (short_ok or long_ok) and (sig is None or abs(c[i] - L) < abs(c[i] - sig[1])):
+                    sig = (1 if long_ok else -1, L, nm, isk)
+                # early signal: this candle itself touched the level and closed back off it with a long wick
+                w_short = wick_dn[i] and c[i - APPR_BARS] < L - tol and L - tol <= h[i] <= L + over and c[i] < L
+                w_long = wick_up[i] and c[i - APPR_BARS] > L + tol and L - over <= l[i] <= L + tol and c[i] > L
+                if (w_short or w_long) and (wsig is None or abs(c[i] - L) < abs(c[i] - wsig[1])):
+                    wsig = (1 if w_long else -1, L, nm, isk)
+            return (sig, "F") if sig is not None else (wsig, "W")
 
-        em = int(et_min[i])
-        session = "morning" if 570 <= em < 720 else "afternoon" if 720 <= em < 960 else "overnight"
-        sid = f"{key}_{df.index[i].strftime('%Y%m%d_%H%M')}_{'L' if is_long else 'S'}" + ("_W" if kind == "W" else "")
-        bucket = int(hashlib.sha1(sid.encode()).hexdigest(), 16)
-        setups.append({
-            "id": sid, "sym": key, "i": i, "dir": sdir, "grade": grade, "kind": kind,
-            "lvl": round(float(L), m["dec"]), "lvlName": nm, "isKey": isk,
-            "entry": round(float(c[i]), m["dec"]), "stop": round(float(stop), m["dec"]),
-            "t1": None if t1 is None else round(float(t1), m["dec"]),
-            "t2": None if t2 is None else round(float(t2), m["dec"]),
-            "target": round(float(target), m["dec"]), "rr": round(abs(target - c[i]) / risk, 2),
-            "riskUsd": round(risk * m["pv"]),
-            "xOk": x_ok, "stocksOk": stocks_ok, "volOk": vol_ok,
-            "xLive": bool(x_live[i]), "stocksLive": bool(stocks_live[i]),
-            "up": int(up[i]), "dn": int(dn[i]), "sd": [int(a_[i]) for a_ in st_dir], "bull": int(round(bull[i])),
-            "session": session, "dow": int(df.index[i].day_of_week),
-            "levels": [[round(float(p), m["dec"]), nm_, k_] for p, nm_, k_ in levels],
-            "res": res, "R": round(float(r_mult), 2), "exit": int(exit_i),
-            "mfe": round(float(mfe), 2), "mae": round(float(mae), 2),
-            "set": "review" if bucket % 2 == 0 else "holdout",
-            "order": bucket % 1_000_000,
-        })
+        found = []
+        main_sig, main_kind = find(levels)
+        if main_sig is not None:
+            found.append(("live", main_sig, main_kind, levels))
+        for src, sig, kind, levels in found:
+          sdir, L, nm, isk = sig
+          if i - last.get((src, kind, sdir), -10**9) <= COOLDOWN:
+            continue
+          last[(src, kind, sdir)] = i
+          is_long = sdir == 1
+          x_ok = bool(x_dn[i] if is_long else x_up[i])
+          stocks_ok = bool(m["index"] and ((up[i] if is_long else dn[i]) >= MIN_STOCKS))
+          vol_ok = bool((bull[i] if is_long else 100 - bull[i]) >= VOL_PCT)
+          extras = int(stocks_ok) + int(vol_ok)
+          grade = "C"
+          if x_ok:
+              grade = "A+" if extras >= (2 if m["index"] else 1) else "A" if extras >= 1 else "B"
+          stop = (min(L, lo_n[i]) - STOP_BUF_K * a) if is_long else (max(L, hi_n[i]) + STOP_BUF_K * a)
+          ahead = sorted(((p - c[i]) if is_long else (c[i] - p), p) for p, _, _ in levels)
+          ahead = [p for dist, p in ahead if dist >= tol]
+          t1 = ahead[0] if ahead else None
+          t2 = ahead[1] if len(ahead) > 1 else None
+          risk = abs(c[i] - stop)
+          if risk <= 0:
+              continue
+          target = t1 if t1 is not None else c[i] + sdir * FALLBACK_R * risk
+
+          # what happened next (stop is checked first inside a bar: the cautious reading)
+          res, exit_i, r_mult, mfe, mae = "timeout", min(i + MAX_HOLD, n - 1), 0.0, 0.0, 0.0
+          for j in range(i + 1, min(i + MAX_HOLD, n - 1) + 1):
+              fav = (h[j] - c[i]) if is_long else (c[i] - l[j])
+              adv = (c[i] - l[j]) if is_long else (h[j] - c[i])
+              hit_stop = l[j] <= stop if is_long else h[j] >= stop
+              hit_tgt = h[j] >= target if is_long else l[j] <= target
+              mae = max(mae, adv / risk)
+              if hit_stop:
+                  res, exit_i, r_mult = "loss", j, -1.0
+                  break
+              mfe = max(mfe, fav / risk)
+              if hit_tgt:
+                  res, exit_i, r_mult = "win", j, abs(target - c[i]) / risk
+                  break
+          else:
+              r_mult = sdir * (c[exit_i] - c[i]) / risk
+          if i + MAX_HOLD > n - 1 and res == "timeout":
+              continue  # too close to the end of the data to know the outcome
+
+          em = int(et_min[i])
+          session = "morning" if 570 <= em < 720 else "afternoon" if 720 <= em < 960 else "overnight"
+          sid = f"{key}_{df.index[i].strftime('%Y%m%d_%H%M')}_{'L' if is_long else 'S'}" + ("_W" if kind == "W" else "")
+          bucket = int(hashlib.sha1(sid.encode()).hexdigest(), 16)
+          setups.append({
+              "id": sid, "sym": key, "i": i, "dir": sdir, "grade": grade, "kind": kind,
+              "lvl": round(float(L), m["dec"]), "lvlName": nm, "isKey": isk,
+              "entry": round(float(c[i]), m["dec"]), "stop": round(float(stop), m["dec"]),
+              "t1": None if t1 is None else round(float(t1), m["dec"]),
+              "t2": None if t2 is None else round(float(t2), m["dec"]),
+              "target": round(float(target), m["dec"]), "rr": round(abs(target - c[i]) / risk, 2),
+              "riskUsd": round(risk * m["pv"]),
+              "xOk": x_ok, "stocksOk": stocks_ok, "volOk": vol_ok,
+              "xLive": bool(x_live[i]), "stocksLive": bool(stocks_live[i]),
+              "up": int(up[i]), "dn": int(dn[i]), "sd": [int(a_[i]) for a_ in st_dir], "bull": int(round(bull[i])),
+              "session": session, "dow": int(df.index[i].day_of_week),
+              "levels": [[round(float(p), m["dec"]), nm_, k_] for p, nm_, k_ in levels],
+              "res": res, "R": round(float(r_mult), 2), "exit": int(exit_i),
+              "mfe": round(float(mfe), 2), "mae": round(float(mae), 2),
+              "set": "review" if bucket % 2 == 0 else "holdout",
+              "order": bucket % 1_000_000,
+          })
 
     def arr(a, dec):
         return [None if (x_ is None or (isinstance(x_, float) and math.isnan(x_))) else round(float(x_), dec) for x_ in a]
@@ -366,6 +373,8 @@ def main() -> None:
     out.write_text(html, encoding="utf-8")
 
     print(f"\n{len(review)} setups to review, {payload['heldBack']} held back for testing")
+    flat["src"] = np.where(flat["isKey"] == 0, "4H line", "key level")
+    print(flat.groupby(["sym", "src", "kind"])["R"].agg(["count", "mean", "sum"]).round(2).to_string())
     print(flat.groupby(["sym", "kind", "grade"])["R"].agg(["count", "mean", "sum"]).round(2).to_string())
     print(f"\nWrote {out}  ({out.stat().st_size / 1e6:.1f} MB)")
 

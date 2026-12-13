@@ -29,11 +29,16 @@ DATA = HERE / "data"
 TZ = "America/New_York"
 
 # ---- indicator settings (defaults of socrates_levels_alerts_v1.pine) ----
-PIV_N, CLUSTER_K, MIN_TOUCHES, MAX_LEVELS = 3, 0.25, 3, 100
-LOOK_4H = 1600            # 4H bars before an untouched line is forgotten
+PIV_N, CLUSTER_K = 8, 0.25   # 4H swing strength (bars each side); merge within x ATR
+TOP_K, SPACE_PCT = 20, 0.9   # lines kept; minimum gap between lines (% of price)
+LOOK_4H = 1500               # 4H bars before a turning point is forgotten (about a year)
+MINOR_N = 2                  # a smaller turn (bars each side) that counts as another touch of a line
+MIN_TOUCH = 2                # a line needs at least this many touches
+D_PIV_N, D_CLUSTER_K, D_TOP_K, D_LOOK = 3, 0.15, 8, 250   # daily lines (about a year)
 TOL_K, OVER_K, TOUCH_BARS, APPR_BARS = 0.10, 0.20, 3, 6
 X_BARS, MIN_STOCKS, VOL_BARS, VOL_PCT = 2, 3, 3, 55.0
 COOLDOWN, STOP_BUF_K = 6, 0.05
+LATE_K = 0.27             # hold back alerts that close further than this past the level (x 1H ATR)
 WICK_PCT = 50.0           # early signal: rejection wick is at least this % of the candle
 FALLBACK_R = 2.0          # target when there is no level ahead
 MAX_HOLD = 288            # bars (24h) before a trade is called "timed out"
@@ -111,44 +116,140 @@ def resample(df: pd.DataFrame, key: pd.Index) -> pd.DataFrame:
                          "c": g["c"].last(), "v": g["v"].sum()})
 
 
-def body_lines(bars: pd.DataFrame, min_touches: int, look: int) -> list[tuple[pd.Timestamp, list[tuple[float, int]]]]:
-    """Timeline of the body-line list for one timeframe: (bar start, [(price, touches)...]).
+def swing_lines(bars: pd.DataFrame, PIV_N: int = PIV_N, CLUSTER_K: float = CLUSTER_K, TOP_K: int = TOP_K,
+                SPACE_PCT: float = SPACE_PCT, LOOK_4H: int = LOOK_4H,
+                MIN_TOUCH: int = MIN_TOUCH) -> list[tuple[pd.Timestamp, list[tuple[float, int]]]]:
+    """Timeline of the 4H swing lines: (bar start, [(price, touches)...]).
 
-    Mirrors f_bodyLines in the indicator: turning points of candle bodies are grouped
-    when they sit within CLUSTER_K x ATR of each other; a group not touched for
-    `look` bars is forgotten; when full, the weakest group is dropped.
+    Mirrors f_swingLines in the indicator. After a line starts, later smaller turns
+    at the same price count as more touches (bodies first, wicks only when needed),
+    and a line needs MIN_TOUCH touches. A turning point is the highest / lowest
+    candle body among PIV_N bars either side. Its weight is how far price moved away
+    from it on both sides before coming back through it (in ATRs). Turning points
+    within CLUSTER_K x ATR form one line; a line's score is the sum of its weights.
+    The TOP_K best-scoring lines are kept, strongest first, skipping any line within
+    SPACE_PCT % of price of a stronger one. Turning points older than LOOK_4H bars
+    are forgotten. At bar k only bars up to k-1 are used.
     """
     atr = rma_atr(bars).to_numpy()
     top = np.maximum(bars["o"], bars["c"]).to_numpy()
     bot = np.minimum(bars["o"], bars["c"]).to_numpy()
+    cl = bars["c"].to_numpy()
+    hi = bars["h"].to_numpy()
+    lo = bars["l"].to_numpy()
     n = len(bars)
-    lv: list[list] = []          # [price, touches, last-touch bar]
+    cb: list[int] = []       # cluster: later, smaller body turns at the line ("look right")
+    cw: list[int] = []       # cluster: later wick turns at the line (used only when bodies are not enough)
+    tq: list[tuple] = []     # (cluster, is_wick, bar) so old touches can be forgotten
+    thead = 0
+    piv: list[list] = []     # [price, side, atr, left, right, cluster, bar, open]
+    cp: list[float] = []     # cluster price
+    ct: list[int] = []       # cluster touches
+    cs: list[float] = []     # cluster score
+    head = 0
     timeline = []
 
-    def add(p: float, tol: float, k: int) -> None:
-        for g in lv:
-            if abs(g[0] - p) <= tol:
-                g[0] = (g[0] * g[1] + p) / (g[1] + 1)
-                g[1] += 1
-                g[2] = k
-                return
-        lv.append([p, 1, k])
-        if len(lv) > MAX_LEVELS:
-            lv.remove(min(lv, key=lambda g: (g[1], g[2])))
-
     for k in range(n):
-        # At the open of bar k the indicator sees the pivot test made on bar k-1:
-        # pivot candidate is bar k-1-PIV_N, confirmed by PIV_N bars either side.
-        j = k - 1
-        c = j - PIV_N
-        if c - PIV_N >= 0 and not math.isnan(atr[j]):
-            win = slice(c - PIV_N, c + PIV_N + 1)
-            if top[c] == top[win].max() and (top[win] == top[c]).sum() == 1:
-                add(float(top[c]), CLUSTER_K * atr[j], k)
-            if bot[c] == bot[win].min() and (bot[win] == bot[c]).sum() == 1:
-                add(float(bot[c]), CLUSTER_K * atr[j], k)
-        lv[:] = [g for g in lv if k - g[2] <= look]
-        timeline.append((bars.index[k], [(g[0], g[1]) for g in lv if g[1] >= min_touches]))
+        j = k - 1            # last finished bar
+        if j >= 0:
+            # 1. the new finished bar extends or closes every open turning point
+            for q in piv[head:]:
+                if not q[7]:
+                    continue
+                pr, sd = q[0], q[1]
+                if (sd == 1 and top[j] > pr) or (sd == -1 and bot[j] < pr):
+                    q[7] = False
+                    continue
+                r = pr - bot[j] if sd == 1 else top[j] - pr
+                if r > q[4]:
+                    old = min(q[3], q[4])
+                    q[4] = r
+                    cs[q[5]] += (min(q[3], q[4]) - old) / q[2]
+            # 2. forget old turning points
+            while head < len(piv) and k - piv[head][6] > LOOK_4H:
+                q = piv[head]
+                cs[q[5]] -= min(q[3], q[4]) / q[2]
+                ct[q[5]] -= 1
+                head += 1
+            while thead < len(tq) and k - tq[thead][2] > LOOK_4H:
+                g, isw, _ = tq[thead]
+                if isw:
+                    cw[g] -= 1
+                else:
+                    cb[g] -= 1
+                thead += 1
+            # 3. new turning point at bar c, confirmed by PIV_N bars either side
+            c = j - PIV_N
+            if c - PIV_N >= 0 and not math.isnan(atr[c]) and atr[c] > 0:
+                win = slice(c - PIV_N, c + PIV_N + 1)
+                anchored = set()
+                for sd in (1, -1):
+                    pr = float(top[c]) if sd == 1 else float(bot[c])
+                    if sd == 1 and not (top[c] == top[win].max() and (top[win] == top[c]).sum() == 1):
+                        continue
+                    if sd == -1 and not (bot[c] == bot[win].min() and (bot[win] == bot[c]).sum() == 1):
+                        continue
+                    left = 0.0
+                    for i in range(c - 1, max(-1, c - 1 - LOOK_4H), -1):
+                        if (sd == 1 and top[i] > pr) or (sd == -1 and bot[i] < pr):
+                            break
+                        left = max(left, pr - bot[i] if sd == 1 else top[i] - pr)
+                    right = 0.0
+                    for i in range(c + 1, j + 1):
+                        right = max(right, pr - bot[i] if sd == 1 else top[i] - pr)
+                    tol = CLUSTER_K * atr[c]
+                    g = next((x for x in range(len(cp)) if ct[x] > 0 and abs(cp[x] - pr) <= tol), -1)
+                    if g < 0:
+                        cp.append(pr); ct.append(1); cs.append(0.0); cb.append(0); cw.append(0)
+                        g = len(cp) - 1
+                    else:
+                        nb = ct[g] + cb[g]
+                        cp[g] = (cp[g] * nb + pr) / (nb + 1)
+                        ct[g] += 1
+                    cs[g] += min(left, right) / atr[c]
+                    piv.append([pr, sd, atr[c], left, right, g, k, True])
+                    anchored.add(sd)
+                # 3b. look right: a smaller turn at an existing line is another touch.
+                #     Bodies first; a wick counts only where the body did not reach.
+                if c - MINOR_N >= 0:
+                    mw = slice(c - MINOR_N, c + MINOR_N + 1)
+                    tol = CLUSTER_K * atr[c]
+                    for sd in (1, -1):
+                        if sd in anchored:
+                            continue
+                        body = top if sd == 1 else bot
+                        wick = hi if sd == 1 else lo
+                        ext = body[mw].max() if sd == 1 else body[mw].min()
+                        wext = wick[mw].max() if sd == 1 else wick[mw].min()
+                        g = -1
+                        if body[c] == ext and (body[mw] == ext).sum() == 1:
+                            g = next((x for x in range(len(cp)) if ct[x] > 0 and abs(cp[x] - body[c]) <= tol), -1)
+                            if g >= 0:
+                                nb = ct[g] + cb[g]
+                                cp[g] = (cp[g] * nb + float(body[c])) / (nb + 1)
+                                cb[g] += 1
+                                tq.append((g, False, k))
+                        if g < 0 and wick[c] == wext and (wick[mw] == wext).sum() == 1:
+                            g = next((x for x in range(len(cp)) if ct[x] > 0 and abs(cp[x] - wick[c]) <= tol), -1)
+                            if g >= 0:
+                                cw[g] += 1
+                                tq.append((g, True, k))
+        # 4. strongest lines first, kept apart
+        out: list[tuple[float, int]] = []
+        if j >= 0:
+            gap = SPACE_PCT / 100.0 * cl[j]
+            for g in sorted(range(len(cp)), key=lambda x: -cs[x]):
+                if ct[g] <= 0 or cs[g] <= 0:
+                    continue
+                nb = ct[g] + cb[g]
+                touches = nb if nb >= MIN_TOUCH else nb + cw[g]
+                if touches < MIN_TOUCH:
+                    continue
+                if all(abs(cp[g] - o[0]) >= gap for o in out):
+                    out.append((cp[g], touches))
+                    if len(out) >= TOP_K:
+                        break
+        timeline.append((bars.index[k], out))
     return timeline
 
 
@@ -185,10 +286,14 @@ def detect(key: str, raw: dict) -> tuple[dict, list[dict]]:
     atr1 = a1.reindex(df.index.tz_localize(None).floor("h"), method="ffill").to_numpy()
 
     # 4H lines active at each bar
-    tl = body_lines(resample(h1, wall(h1.index).floor("4h")), MIN_TOUCHES, LOOK_4H)
+    tl = swing_lines(resample(h1, wall(h1.index).floor("4h")))
     tl_t = np.array([t.value for t, _ in tl])
     bin4 = np.array([t.value for t in w.floor("4h")])
     tl_i = np.searchsorted(tl_t, bin4, side="right") - 1
+    # daily lines active at each bar
+    dl = swing_lines(resample(h1, wall(h1.index).normalize()), D_PIV_N, D_CLUSTER_K, D_TOP_K, SPACE_PCT, D_LOOK)
+    dl_t = np.array([t.value for t, _ in dl])
+    dl_i = np.searchsorted(dl_t, np.array([t.value for t in day]), side="right") - 1
 
     # correlated market + stocks, aligned to this chart's bars
     x = raw[(m["x"], "5m")]["c"].reindex(df.index, method="ffill")
@@ -240,7 +345,11 @@ def detect(key: str, raw: dict) -> tuple[dict, list[dict]]:
                   (mon_h[i], "Monday high", 1), (mon_l[i], "Monday low", 1), (w_open[i], "weekly open", 1),
                   (pw_h[i], "prev-week high", 1), (pw_l[i], "prev-week low", 1)]
         levels = [x_ for x_ in levels if not math.isnan(x_[0])]
-        levels += [(p, f"4H line ({t} touches)", 0) for p, t in tl[tl_i[i]][1]]
+        dls = dl[dl_i[i]][1] if dl_i[i] >= 0 else []
+        levels += [(p, f"Daily line ({t} touch{'' if t == 1 else 'es'})", 0) for p, t in dls]
+        gap4 = SPACE_PCT / 200.0 * c[i]
+        levels += [(p, f"4H line ({t} touch{'' if t == 1 else 'es'})", 0) for p, t in tl[tl_i[i]][1]
+                   if all(abs(p - q) >= gap4 for q, _ in dls)]
         tol, over = TOL_K * a, OVER_K * a
         turn_dn = c[i] < o[i] and c[i] < c[i - 1]
         turn_up = c[i] > o[i] and c[i] > c[i - 1]
@@ -250,6 +359,8 @@ def detect(key: str, raw: dict) -> tuple[dict, list[dict]]:
         def find(cands):
             sig = wsig = None
             for L, nm, isk in cands:
+                if LATE_K > 0 and abs(c[i] - L) > LATE_K * a:
+                    continue
                 short_ok = turn_dn and c[i - APPR_BARS] < L - tol and L - tol <= hi_n[i] <= L + over and c[i] < L
                 long_ok = turn_up and c[i - APPR_BARS] > L + tol and L - over <= lo_n[i] <= L + tol and c[i] > L
                 if (short_ok or long_ok) and (sig is None or abs(c[i] - L) < abs(c[i] - sig[1])):

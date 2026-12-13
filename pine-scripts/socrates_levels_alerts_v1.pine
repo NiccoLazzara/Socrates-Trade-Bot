@@ -13,17 +13,19 @@
 //  What it draws:
 //    • Daily open, previous-day high/low, Monday high/low, weekly open,
 //      previous-week high/low
-//    • Multi-touch 4-hour lines drawn on candle bodies (his "blue lines").
-//      They are built inside the 4-hour timeframe, so they use months of
-//      history even on a 5-minute chart, and a line is kept for as long as
-//      price keeps turning at it.
-//    • Multi-touch 1-hour lines (purple). Drawn for reference only: they do
-//      not trigger alerts unless you switch that on in the settings.
+//    • Pivot lines on the daily and 4-hour charts, drawn his way: start at
+//      the left, mark a candle-BODY turning point, then look right. Every
+//      later turn at the same price is another touch and pulls the line to
+//      the middle of its touches. A line needs at least 2 touches. Wicks
+//      are counted only when the bodies alone are not enough. The strongest
+//      lines are kept, spaced apart. They are built inside the daily / 4H
+//      timeframe from about a year of history, so a 5-minute chart shows
+//      the same lines.
 //
 //  When it alerts (longs and shorts are mirrors):
 //    1. Price comes into a level and turns on this chart's timeframe.
 //    2. Grade depends on what confirms:
-//         C  = the turn only (logged, not sent to Telegram)
+//         C  = the turn only (sent silently)
 //         B  = + VIX (NQ/ES) or the dollar (gold) turning the other way
 //         A  = + one more: big tech agreeing, or volume on the trade side
 //         A+ = + all of the above
@@ -32,8 +34,11 @@
 //          direction and beyond the previous close (slower, more proof).
 //      W = rejection wick: a candle touches the level and closes back off
 //          it with a long wick, whatever its colour (earlier, less proof).
-//    Plus a HEADS-UP (H) the moment price touches a level, sent during the
-//    candle. It carries no entry: it means "open the chart now".
+//    An entry alert is held back when the candle closes too far past the
+//    level (late), and each alert says whether price touched the line or
+//    only came close.
+//    Plus an EARLY alert (E), sent during the candle as soon as price has
+//    touched a level and pulled back off it. It is not graded.
 //
 //    A confirmation only counts while that market is trading. Overnight the
 //    stock market is closed, so the best possible grade is A (VIX + volume);
@@ -56,26 +61,29 @@ i_usePD      = input.bool(true, "Previous-day high / low", group=g_l)
 i_useMon     = input.bool(true, "Monday high / low", group=g_l)
 i_useWOpen   = input.bool(true, "Weekly open", group=g_l)
 i_usePW      = input.bool(true, "Previous-week high / low", group=g_l)
-i_useLines   = input.bool(true, "4H body lines (multi-touch)", group=g_l)
-i_pivN       = input.int(3,     "4H pivot strength (bars each side)", minval=1, group=g_l)
-i_clusterK   = input.float(0.25,"Merge 4H pivots within (x 4H ATR)", minval=0.01, step=0.05, group=g_l)
-i_minTouches = input.int(3,     "Min touches for a 4H line", minval=1, group=g_l)
-i_maxLevels  = input.int(100,    "Max turning-point groups tracked (per timeframe)", minval=5, maxval=100, group=g_l)
-i_look4      = input.int(1600,   "4H lines: forget a line not touched for (4H bars)", minval=20, group=g_l, tooltip="1600 four-hour bars is about a year.")
-i_use1H      = input.bool(true, "1H body lines (multi-touch)", group=g_l)
-i_minT1      = input.int(3,     "Min touches for a 1H line", minval=1, group=g_l)
-i_look1      = input.int(345,   "1H lines: forget a line not touched for (1H bars)", minval=20, group=g_l, tooltip="345 one-hour bars is about three weeks.")
-i_alert1H    = input.bool(false,"1H lines can trigger alerts", group=g_l, tooltip="Off: 1H lines are drawn only.")
+i_useLines   = input.bool(true, "4H swing lines", group=g_l)
+i_pivN       = input.int(8,     "4H swing strength (bars each side)", minval=2, group=g_l, tooltip="A turning point must be the highest / lowest candle body among this many 4H bars on each side.")
+i_clusterK   = input.float(0.25,"Merge 4H turning points within (x 4H ATR)", minval=0.01, step=0.05, group=g_l)
+i_topK       = input.int(20,    "4H lines kept (strongest first)", minval=1, maxval=60, group=g_l)
+i_spacePct   = input.float(0.9, "Minimum gap between 4H lines (% of price)", minval=0.0, step=0.1, group=g_l)
+i_look4      = input.int(1500,  "4H lines: forget turning points older than (4H bars)", minval=50, maxval=4000, group=g_l, tooltip="1500 four-hour bars is about a year.")
+i_minTouch   = input.int(2,     "Lines need at least this many touches", minval=1, group=g_l, tooltip="A line starts at a candle-body turning point. Later, smaller turns at the same price count as more touches. Bodies are counted first; a wick is counted only when the bodies alone are not enough.")
+i_useDaily   = input.bool(true, "Daily pivot lines", group=g_l)
+i_dPivN      = input.int(3,     "Daily swing strength (bars each side)", minval=2, group=g_l)
+i_dClusterK  = input.float(0.15,"Merge daily turning points within (x daily ATR)", minval=0.01, step=0.05, group=g_l)
+i_dTopK      = input.int(8,     "Daily lines kept (strongest first)", minval=1, maxval=30, group=g_l)
+i_dLook      = input.int(250,   "Daily lines: forget turning points older than (days)", minval=30, maxval=1000, group=g_l)
 i_showLabels = input.bool(true, "Label the levels", group=g_l)
 i_colKey     = input.color(color.new(color.aqua, 20),   "Key level colour", group=g_l)
 i_colLine    = input.color(color.new(color.blue, 10),   "4H line colour", group=g_l)
-i_col1H      = input.color(color.new(color.purple, 10), "1H line colour", group=g_l)
+i_colDay     = input.color(color.new(color.red, 10),    "Daily line colour", group=g_l)
 
 g_s = "2. Turn at a level"
 i_tolK       = input.float(0.10, "Touch zone around a level (x 1H ATR)", minval=0.01, step=0.01, group=g_s)
 i_overK      = input.float(0.20, "Max poke through the level (x 1H ATR)", minval=0.0, step=0.05, group=g_s)
 i_touchBars  = input.int(3,  "Touch must be within last (bars)", minval=1, group=g_s)
 i_apprBars   = input.int(6,  "Approach check: bars back", minval=2, group=g_s)
+i_lateK      = input.float(0.27, "Hold back alerts further than this past the level (x 1H ATR, 0 = off)", minval=0.0, step=0.01, group=g_s, tooltip="An entry alert is held back when the candle closes further than this from the level. 0.27 of the hourly range is about 35 points on Nasdaq.")
 
 g_c = "3. Confirmation"
 i_symVix     = input.symbol("TVC:VIX", "VIX symbol (NQ/ES charts)", group=g_c)
@@ -91,13 +99,14 @@ i_volBars    = input.int(3, "Volume share lookback (bars)", minval=1, group=g_c)
 i_volPct     = input.float(55.0, "Volume share on the trade side to count (%)", minval=50, maxval=100, group=g_c)
 
 g_a = "4. Alerts"
-i_minGrade   = input.string("C", "Lowest grade to send", options=["C", "B", "A", "A+"], group=g_a, tooltip="C alerts are stored by n8n but not pushed to Telegram.")
+i_minGrade   = input.string("C", "Lowest grade to send", options=["C", "B", "A", "A+"], group=g_a, tooltip="Every grade is sent to Telegram. C and B arrive silently.")
 i_hoursMode  = input.string("9:30-12:00 ET", "Alert hours", options=["9:30-12:00 ET", "9:30-16:00 ET", "All hours"], group=g_a)
 i_cooldown   = input.int(6, "Bars between alerts in the same direction", minval=0, group=g_a)
 i_useWick    = input.bool(true, "Early signal: rejection wick at a level", group=g_a)
 i_wickPct    = input.float(50.0, "Rejection wick: at least this % of the candle", minval=10, maxval=95, group=g_a)
-i_headsUp    = input.bool(true, "Heads-up the moment price touches a level", group=g_a)
-i_huCool     = input.int(6, "Heads-up: bars before repeating the same level", minval=0, group=g_a)
+i_headsUp    = input.bool(true, "Early alert: price touched a level and is pulling back", group=g_a, tooltip="Sent during the candle, as soon as price has reached the line and come back off it. Replaces the old heads-up.")
+i_earlyK     = input.float(0.05, "Early alert: pullback off the level needed (x 1H ATR)", minval=0.0, step=0.01, group=g_a)
+i_huCool     = input.int(6, "Early alert: bars before repeating the same level", minval=0, group=g_a)
 i_stopBufK   = input.float(0.05, "Suggested stop: buffer beyond level/wick (x 1H ATR)", minval=0.0, step=0.01, group=g_a)
 i_showTable  = input.bool(true, "Show status table", group=g_a)
 i_tblPos     = input.string("Bottom right", "Status table position", options=["Bottom right", "Bottom left", "Top right", "Top left"], group=g_a)
@@ -119,65 +128,199 @@ f_monday() =>
 [wOpen, pwH, pwL] = request.security(syminfo.tickerid, "W", [open, high[1], low[1]], lookahead=barmerge.lookahead_on)
 atr1              = request.security(syminfo.tickerid, "60", ta.atr(14)[1], lookahead=barmerge.lookahead_on)
 
-// ----- 4H body lines -----
-// These functions run inside the 4-hour timeframe (see request.security below),
-// so they see that timeframe's full history, not just the bars loaded on this chart.
-// Every value is taken from the previous, finished bar, so nothing repaints.
-f_addPivot(float[] P, int[] T, int[] B, float p, float tol, int maxL) =>
-    int found = -1
-    if array.size(P) > 0
-        for i = 0 to array.size(P) - 1
-            if found == -1 and math.abs(array.get(P, i) - p) <= tol
-                found := i
-    if found >= 0
-        t = array.get(T, found)
-        array.set(P, found, (array.get(P, found) * t + p) / (t + 1))
-        array.set(T, found, t + 1)
-        array.set(B, found, bar_index)
-    else
-        array.push(P, p)
-        array.push(T, 1)
-        array.push(B, bar_index)
-        if array.size(P) > maxL
-            // full: drop the weakest group (fewest touches, then the oldest)
-            int w = 0
-            for i = 1 to array.size(P) - 1
-                if array.get(T, i) < array.get(T, w) or (array.get(T, i) == array.get(T, w) and array.get(B, i) < array.get(B, w))
-                    w := i
-            array.remove(P, w)
-            array.remove(T, w)
-            array.remove(B, w)
-    found
-
-f_bodyLines(int pivN, float clusterK, int minT, int maxL, int look) =>
-    var P = array.new_float(0)
-    var T = array.new_int(0)
-    var B = array.new_int(0)
+// ----- 4H swing lines -----
+// This function runs inside the 4-hour timeframe (see request.security below).
+// It only ever reads the previous, finished 4H bar, so nothing repaints.
+//   1. A turning point is the highest / lowest candle body among pivN bars either side.
+//   2. Its weight is how far price moved away from it on both sides before coming
+//      back through it, in ATRs (the smaller of the two sides).
+//   3. Turning points within clusterK x ATR form one line; score = sum of weights.
+//   4. Look right: a later, smaller turn (2 bars each side) at an existing line is
+//      another touch and pulls the line toward the middle of its touches. Candle
+//      bodies are counted first; a wick is counted only where the body did not reach.
+//   5. Lines with at least minTouch touches are returned, strongest first (topK),
+//      skipping any line closer than spacePct % of price to a stronger one.
+f_swingLines(int pivN, float clusterK, int topK, float spacePct, int look, int minTouch) =>
+    var hT = array.new_float(0)   // finished bars: body tops
+    var hB = array.new_float(0)   // finished bars: body bottoms
+    var pP = array.new_float(0)   // turning point: price
+    var pS = array.new_int(0)     //   side (1 high, -1 low)
+    var pA = array.new_float(0)   //   ATR when it formed
+    var pL = array.new_float(0)   //   move away on the left
+    var pR = array.new_float(0)   //   move away on the right (so far)
+    var pC = array.new_int(0)     //   line it belongs to
+    var pK = array.new_int(0)     //   bar it was confirmed on
+    var pO = array.new_bool(0)    //   still open (price has not come back through)
+    var cP = array.new_float(0)   // line: price
+    var cT = array.new_int(0)     // line: turning points
+    var cS = array.new_float(0)   // line: score
+    var cB = array.new_int(0)     // line: later body touches
+    var cW = array.new_int(0)     // line: later wick touches
+    var qC = array.new_int(0)     // later touch: line
+    var qW = array.new_bool(0)    //   was a wick
+    var qK = array.new_int(0)     //   bar it was seen on
+    var int head = 0
+    var int qhead = 0
+    tp = math.max(open[1], close[1])
+    bt = math.min(open[1], close[1])
     ph = ta.pivothigh(math.max(open, close), pivN, pivN)[1]
     pl = ta.pivotlow(math.min(open, close), pivN, pivN)[1]
-    a  = ta.atr(14)[1]
-    if not na(a)
-        if not na(ph)
-            f_addPivot(P, T, B, ph, clusterK * a, maxL)
-        if not na(pl)
-            f_addPivot(P, T, B, pl, clusterK * a, maxL)
-    if array.size(P) > 0
-        for i = array.size(P) - 1 to 0
-            if bar_index - array.get(B, i) > look
-                array.remove(P, i)
-                array.remove(T, i)
-                array.remove(B, i)
+    aP = ta.atr(14)[pivN + 1]
+    // smaller turns at the same bar (pivN + 1 bars back)
+    mbh = ta.pivothigh(math.max(open, close), 2, 2)[pivN - 1]
+    mbl = ta.pivotlow(math.min(open, close), 2, 2)[pivN - 1]
+    mwh = ta.pivothigh(high, 2, 2)[pivN - 1]
+    mwl = ta.pivotlow(low, 2, 2)[pivN - 1]
+    if not na(tp)
+        array.push(hT, tp)
+        array.push(hB, bt)
+        if array.size(hT) > look + pivN + 5
+            array.shift(hT)
+            array.shift(hB)
+        np = array.size(pP)
+        // 1. the new finished bar extends or closes every open turning point
+        if np > head
+            for i = head to np - 1
+                if array.get(pO, i)
+                    pr = array.get(pP, i)
+                    sd = array.get(pS, i)
+                    if (sd == 1 and tp > pr) or (sd == -1 and bt < pr)
+                        array.set(pO, i, false)
+                    else
+                        r = sd == 1 ? pr - bt : tp - pr
+                        if r > array.get(pR, i)
+                            old = math.min(array.get(pL, i), array.get(pR, i))
+                            array.set(pR, i, r)
+                            c = array.get(pC, i)
+                            array.set(cS, c, array.get(cS, c) + (math.min(array.get(pL, i), r) - old) / array.get(pA, i))
+        // 2. forget old turning points
+        bool more = head < np
+        while more
+            if bar_index - array.get(pK, head) > look
+                c = array.get(pC, head)
+                array.set(cS, c, array.get(cS, c) - math.min(array.get(pL, head), array.get(pR, head)) / array.get(pA, head))
+                array.set(cT, c, array.get(cT, c) - 1)
+                head += 1
+                more := head < np
+            else
+                more := false
+        bool moreQ = qhead < array.size(qC)
+        while moreQ
+            if bar_index - array.get(qK, qhead) > look
+                c = array.get(qC, qhead)
+                if array.get(qW, qhead)
+                    array.set(cW, c, array.get(cW, c) - 1)
+                else
+                    array.set(cB, c, array.get(cB, c) - 1)
+                qhead += 1
+                moreQ := qhead < array.size(qC)
+            else
+                moreQ := false
+        // 3. new turning point, pivN bars back from the last finished bar
+        nh = array.size(hT)
+        ci = nh - 1 - pivN
+        if ci >= 1 and not na(aP) and aP > 0
+            bool ancH = false
+            bool ancL = false
+            for k = 0 to 1
+                sd = k == 0 ? 1 : -1
+                float pr = sd == 1 ? ph : pl
+                if not na(pr)
+                    float left = 0.0
+                    int j = ci - 1
+                    bool go = true
+                    while go and j >= 0
+                        if (sd == 1 and array.get(hT, j) > pr) or (sd == -1 and array.get(hB, j) < pr)
+                            go := false
+                        else
+                            left := math.max(left, sd == 1 ? pr - array.get(hB, j) : array.get(hT, j) - pr)
+                            j -= 1
+                    float right = 0.0
+                    for m = ci + 1 to nh - 1
+                        right := math.max(right, sd == 1 ? pr - array.get(hB, m) : array.get(hT, m) - pr)
+                    tol = clusterK * aP
+                    int g = -1
+                    if array.size(cP) > 0
+                        for x = 0 to array.size(cP) - 1
+                            if g == -1 and array.get(cT, x) > 0 and math.abs(array.get(cP, x) - pr) <= tol
+                                g := x
+                    if g == -1
+                        array.push(cP, pr)
+                        array.push(cT, 1)
+                        array.push(cS, 0.0)
+                        array.push(cB, 0)
+                        array.push(cW, 0)
+                        g := array.size(cP) - 1
+                    else
+                        t = array.get(cT, g)
+                        nb = t + array.get(cB, g)
+                        array.set(cP, g, (array.get(cP, g) * nb + pr) / (nb + 1))
+                        array.set(cT, g, t + 1)
+                    array.set(cS, g, array.get(cS, g) + math.min(left, right) / aP)
+                    array.push(pP, pr)
+                    array.push(pS, sd)
+                    array.push(pA, aP)
+                    array.push(pL, left)
+                    array.push(pR, right)
+                    array.push(pC, g)
+                    array.push(pK, bar_index)
+                    array.push(pO, true)
+                    if sd == 1
+                        ancH := true
+                    else
+                        ancL := true
+            // look right: smaller turns at an existing line (bodies first, then wicks)
+            tolM = clusterK * aP
+            for k = 0 to 1
+                sd = k == 0 ? 1 : -1
+                if not (sd == 1 ? ancH : ancL) and array.size(cP) > 0
+                    float mb = sd == 1 ? mbh : mbl
+                    float mw = sd == 1 ? mwh : mwl
+                    int g = -1
+                    if not na(mb)
+                        for x = 0 to array.size(cP) - 1
+                            if g == -1 and array.get(cT, x) > 0 and math.abs(array.get(cP, x) - mb) <= tolM
+                                g := x
+                        if g >= 0
+                            nb = array.get(cT, g) + array.get(cB, g)
+                            array.set(cP, g, (array.get(cP, g) * nb + mb) / (nb + 1))
+                            array.set(cB, g, array.get(cB, g) + 1)
+                            array.push(qC, g)
+                            array.push(qW, false)
+                            array.push(qK, bar_index)
+                    if g == -1 and not na(mw)
+                        for x = 0 to array.size(cP) - 1
+                            if g == -1 and array.get(cT, x) > 0 and math.abs(array.get(cP, x) - mw) <= tolM
+                                g := x
+                        if g >= 0
+                            array.set(cW, g, array.get(cW, g) + 1)
+                            array.push(qC, g)
+                            array.push(qW, true)
+                            array.push(qK, bar_index)
+    // 4. strongest lines first, kept apart
     outP = array.new_float(0)
     outT = array.new_int(0)
-    if array.size(P) > 0
-        for i = 0 to array.size(P) - 1
-            if array.get(T, i) >= minT
-                array.push(outP, array.get(P, i))
-                array.push(outT, array.get(T, i))
+    if array.size(cP) > 0 and not na(close[1])
+        gap = spacePct / 100.0 * close[1]
+        ord = array.sort_indices(cS, order.descending)
+        for x = 0 to array.size(ord) - 1
+            g = array.get(ord, x)
+            nb = array.get(cT, g) + array.get(cB, g)
+            touches = nb >= minTouch ? nb : nb + array.get(cW, g)
+            if array.size(outP) < topK and array.get(cT, g) > 0 and array.get(cS, g) > 0 and touches >= minTouch
+                p = array.get(cP, g)
+                bool ok = true
+                if array.size(outP) > 0
+                    for y = 0 to array.size(outP) - 1
+                        if math.abs(array.get(outP, y) - p) < gap
+                            ok := false
+                if ok
+                    array.push(outP, p)
+                    array.push(outT, touches)
     [outP, outT]
 
-[l4P, l4T] = request.security(syminfo.tickerid, "240", f_bodyLines(i_pivN, i_clusterK, i_minTouches, i_maxLevels, i_look4), lookahead=barmerge.lookahead_on)
-[l1P, l1T] = request.security(syminfo.tickerid, "60",  f_bodyLines(i_pivN, i_clusterK, i_minT1, i_maxLevels, i_look1), lookahead=barmerge.lookahead_on)
+[l4P, l4T] = request.security(syminfo.tickerid, "240", f_swingLines(i_pivN, i_clusterK, i_topK, i_spacePct, i_look4, i_minTouch), lookahead=barmerge.lookahead_on)
+[ldP, ldT] = request.security(syminfo.tickerid, "D", f_swingLines(i_dPivN, i_dClusterK, i_dTopK, i_spacePct, i_dLook, i_minTouch), lookahead=barmerge.lookahead_on)
 
 // ----- All active levels this bar (price + name) -----
 lv   = array.new_float(0)
@@ -201,31 +344,25 @@ if i_usePW
     addLv(pwH, "prev_week_high")
     addLv(pwL, "prev_week_low")
 nKey = array.size(lv)
+if i_useDaily and not na(ldP)
+    if array.size(ldP) > 0
+        for i = 0 to array.size(ldP) - 1
+            addLv(array.get(ldP, i), "daily_line_" + str.tostring(array.get(ldT, i)) + (array.get(ldT, i) == 1 ? "_touch" : "_touches"))
+nDay = array.size(lv) - nKey
 if i_useLines and not na(l4P)
     if array.size(l4P) > 0
+        gap4 = i_spacePct / 200.0 * close
         for i = 0 to array.size(l4P) - 1
-            addLv(array.get(l4P, i), "4h_line_" + str.tostring(array.get(l4T, i)) + "_touches")
-n4 = array.size(lv) - nKey
-// 1H lines: skipped where a 4H line already sits. They join the alert levels
-// only when switched on; otherwise they are drawn and nothing else.
-lv1   = array.new_float(0)
-lv1Nm = array.new_string(0)
-if i_use1H and not na(l1P) and not na(atr1)
-    if array.size(l1P) > 0
-        for i = 0 to array.size(l1P) - 1
-            p1 = array.get(l1P, i)
-            bool dup = false
-            if n4 > 0
-                for j = nKey to nKey + n4 - 1
-                    if math.abs(array.get(lv, j) - p1) <= i_tolK * atr1
-                        dup := true
-            if not dup
-                array.push(lv1, p1)
-                array.push(lv1Nm, "1h_line_" + str.tostring(array.get(l1T, i)) + "_touches")
-n1 = array.size(lv1)
-if i_alert1H and n1 > 0
-    for i = 0 to n1 - 1
-        addLv(array.get(lv1, i), array.get(lv1Nm, i))
+            p4 = array.get(l4P, i)
+            // a 4H line sitting on a daily line is the same level: keep the daily one
+            bool keep4 = true
+            if nDay > 0
+                for y = nKey to nKey + nDay - 1
+                    if math.abs(array.get(lv, y) - p4) < gap4
+                        keep4 := false
+            if keep4
+                addLv(p4, "4h_line_" + str.tostring(array.get(l4T, i)) + (array.get(l4T, i) == 1 ? "_touch" : "_touches"))
+n4 = array.size(lv) - nKey - nDay
 
 // ----- Turn at a level -----
 tol  = i_tolK  * nz(atr1)
@@ -247,6 +384,7 @@ float  wL     = na
 string wNm    = ""
 int    huDir  = 0
 float  huL    = na
+float  huExt  = na
 string huNm   = ""
 float  nearL  = na
 string nearNm = ""
@@ -256,24 +394,30 @@ if not na(atr1) and array.size(lv) > 0
         if na(nearL) or math.abs(close - L) < math.abs(close - nearL)
             nearL  := L
             nearNm := array.get(lvNm, i)
-        shortOk = turnDn and close[i_apprBars] < L - tol and hiN >= L - tol and hiN <= L + over and close < L
-        longOk  = turnUp and close[i_apprBars] > L + tol and loN <= L + tol and loN >= L - over and close > L
+        lateOk  = i_lateK <= 0 or math.abs(close - L) <= i_lateK * atr1
+        shortOk = lateOk and turnDn and close[i_apprBars] < L - tol and hiN >= L - tol and hiN <= L + over and close < L
+        longOk  = lateOk and turnUp and close[i_apprBars] > L + tol and loN <= L + tol and loN >= L - over and close > L
         if (shortOk or longOk) and (na(sigL) or math.abs(close - L) < math.abs(close - sigL))
             sigDir := longOk ? 1 : -1
             sigL   := L
             sigNm  := array.get(lvNm, i)
         // rejection wick: this candle itself touched the level and closed back off it
-        wShort = i_useWick and wickDn and close[i_apprBars] < L - tol and high >= L - tol and high <= L + over and close < L
-        wLong  = i_useWick and wickUp and close[i_apprBars] > L + tol and low <= L + tol and low >= L - over and close > L
+        wShort = lateOk and i_useWick and wickDn and close[i_apprBars] < L - tol and high >= L - tol and high <= L + over and close < L
+        wLong  = lateOk and i_useWick and wickUp and close[i_apprBars] > L + tol and low <= L + tol and low >= L - over and close > L
         if (wShort or wLong) and (na(wL) or math.abs(close - L) < math.abs(close - wL))
             wDir := wLong ? 1 : -1
             wL   := L
             wNm  := array.get(lvNm, i)
-        // heads-up: price has arrived at the level (checked on every tick)
-        huShort = close[i_apprBars] < L - tol and high >= L - tol and close <= L + over
-        huLong  = close[i_apprBars] > L + tol and low <= L + tol and close >= L - over
+        // early alert: price reached the line (this candle, or the last one if it had not
+        // pulled back yet) and is now coming back off it (checked on every tick)
+        eBack   = i_earlyK * atr1
+        eHi     = high >= L ? high : (high[1] >= L and close[1] > L - eBack ? math.max(high, high[1]) : na)
+        eLo     = low <= L ? low : (low[1] <= L and close[1] < L + eBack ? math.min(low, low[1]) : na)
+        huShort = lateOk and close[i_apprBars] < L - tol and not na(eHi) and eHi <= L + over and close <= L - eBack
+        huLong  = lateOk and close[i_apprBars] > L + tol and not na(eLo) and eLo >= L - over and close >= L + eBack
         if (huShort or huLong) and (na(huL) or math.abs(close - L) < math.abs(close - huL))
             huDir := huLong ? 1 : -1
+            huExt := huLong ? eLo : eHi
             huL   := L
             huNm  := array.get(lvNm, i)
 
@@ -354,6 +498,11 @@ if sigDir != 0 and array.size(lv) > 0
                 if na(t2) or ahead < d2x
                     t2 := L
 stopPts = math.abs(close - stopPx)
+// Did price actually reach the line, or only come close? (positive = points short of it)
+sigExt  = sigType == "W" ? (isLong ? low : high) : (isLong ? loN : hiN)
+missPts = isLong ? sigExt - sigL : sigL - sigExt
+touched = missPts <= 0
+latePts = math.abs(close - sigL)
 
 // ----- Fire -----
 // Each signal type keeps its own cooldown, so an early wick does not block
@@ -415,7 +564,7 @@ if fire
     s += "\"target_1\":" + fmtPx(t1) + ","
     s += "\"target_2\":" + fmtPx(t2) + ","
     s += "\"target_1_dollars_per_contract\":" + fmt2(na(t1) ? na : math.abs(t1 - close) * syminfo.pointvalue) + ","
-    s += "\"level\":{\"type\":" + fmtStr(sigNm) + ",\"price\":" + fmtPx(sigL) + ",\"freshness_bars\":0},"
+    s += "\"level\":{\"type\":" + fmtStr(sigNm) + ",\"price\":" + fmtPx(sigL) + ",\"freshness_bars\":0,\"touched\":" + fmtBool(touched) + ",\"miss_points\":" + fmtPx(math.max(missPts, 0)) + ",\"late_points\":" + fmtPx(latePts) + "},"
     s += "\"volume\":{\"bull_pct\":" + str.tostring(math.round(bullPct)) + ",\"bear_pct\":" + str.tostring(math.round(bearPct)) + ",\"bar_volume_vs_20avg\":" + fmt2(volRatio) + ",\"flip_detected\":" + fmtBool(volFlip) + "},"
     s += "\"confluences\":" + conf + ","
     s += "\"correlation_check\":" + corr + ","
@@ -425,43 +574,61 @@ if fire
     s += "}"
     alert(s, alert.freq_once_per_bar_close)
 
-// ----- Heads-up (sent during the candle, no entry) -----
+// ----- Early alert (sent during the candle) -----
+// Price has touched a level and pulled back off it. Entry = price now, stop = just
+// beyond the touch, target = the next level ahead. Not graded.
 varip int   huBar = na
 varip float huLvl = na
 huNew = huDir != 0 and (na(huBar) or bar_index - huBar > i_huCool or math.abs(huL - nz(huLvl, huL + 10 * tol + 1)) > tol)
 if i_headsUp and huNew and barstate.isrealtime and hoursOk and not na(atr1)
     huBar := bar_index
     huLvl := huL
+    eLong = huDir == 1
+    eStop = eLong ? math.min(huL, huExt) - i_stopBufK * atr1 : math.max(huL, huExt) + i_stopBufK * atr1
+    eStopPts = math.abs(close - eStop)
+    float e1 = na
+    float e2 = na
+    for i = 0 to array.size(lv) - 1
+        Lx = array.get(lv, i)
+        ahead = eLong ? Lx - close : close - Lx
+        if ahead >= i_tolK * atr1
+            d1e = na(e1) ? na : (eLong ? e1 - close : close - e1)
+            if na(e1) or ahead < d1e
+                e2 := e1
+                e1 := Lx
+            else
+                d2e = na(e2) ? na : (eLong ? e2 - close : close - e2)
+                if na(e2) or ahead < d2e
+                    e2 := Lx
     hu_utc = str.format_time(time, "yyyy-MM-dd'T'HH:mm:ss'Z'", "UTC")
     hu_et  = str.format_time(time, "yyyy-MM-dd'T'HH:mm:ssXXX", TZ)
     h = "{"
     h += "\"schema_version\":\"1.0\","
-    h += "\"alert_id\":" + fmtStr("evt_" + hu_utc + "_" + syminfo.ticker + "_" + timeframe.period + "_H_" + huNm) + ","
+    h += "\"alert_id\":" + fmtStr("evt_" + hu_utc + "_" + syminfo.ticker + "_" + timeframe.period + "_E_" + huNm) + ","
     h += "\"timestamp_utc\":" + fmtStr(hu_utc) + ","
     h += "\"timestamp_et\":" + fmtStr(hu_et) + ","
     h += "\"symbol\":" + fmtStr(syminfo.ticker) + ","
     h += "\"timeframe\":" + fmtStr(timeframe.period) + ","
-    h += "\"setup_type\":\"H\","
-    h += "\"setup_name\":\"Heads-up - price at a level - no entry yet\","
-    // grade B only so the receiver forwards it silently; a heads-up is not graded
+    h += "\"setup_type\":\"E\","
+    h += "\"setup_name\":\"Early - touched the level and pulling back - your call\","
+    // grade B only so the receiver forwards it silently; an early alert is not graded
     h += "\"grade\":\"B\","
     h += "\"grade_points\":0,"
-    h += "\"direction\":" + fmtStr(huDir == 1 ? "long" : "short") + ","
+    h += "\"direction\":" + fmtStr(eLong ? "long" : "short") + ","
     h += "\"price\":" + fmtPx(close) + ","
-    h += "\"stop_price\":" + fmtPx(huL) + ","
-    h += "\"stop_distance_points\":0,"
-    h += "\"stop_distance_dollars_per_contract\":0,"
-    // numeric fields are filled (not null) so the receiver's database insert never sees a blank
-    h += "\"target_1\":" + fmtPx(huL) + ","
-    h += "\"target_2\":" + fmtPx(huL) + ","
-    h += "\"target_1_dollars_per_contract\":0,"
-    h += "\"level\":{\"type\":" + fmtStr(huNm) + ",\"price\":" + fmtPx(huL) + ",\"freshness_bars\":0},"
+    h += "\"stop_price\":" + fmtPx(eStop) + ","
+    h += "\"stop_distance_points\":" + fmtPx(eStopPts) + ","
+    h += "\"stop_distance_dollars_per_contract\":" + fmt2(eStopPts * syminfo.pointvalue) + ","
+    h += "\"target_1\":" + fmtPx(e1) + ","
+    h += "\"target_2\":" + fmtPx(e2) + ","
+    h += "\"target_1_dollars_per_contract\":" + fmt2(na(e1) ? na : math.abs(e1 - close) * syminfo.pointvalue) + ","
+    h += "\"level\":{\"type\":" + fmtStr(huNm) + ",\"price\":" + fmtPx(huL) + ",\"freshness_bars\":0,\"touched\":true,\"miss_points\":0,\"late_points\":" + fmtPx(math.abs(close - huL)) + "},"
     h += "\"volume\":null,"
     h += "\"confluences\":[" + fmtStr(huNm) + "],"
     h += "\"correlation_check\":{},"
     h += "\"session\":{\"window\":" + fmtStr(inPrimary ? "primary" : inRTH ? "rth_other" : "overnight") + ",\"ict_zone\":\"\",\"is_friday_pm\":false,\"in_release_window\":false},"
     h += "\"playbook_checklist\":{\"at_key_level\":true},"
-    h += "\"notes\":\"Heads-up only. Price reached a level. No entry signal yet.\""
+    h += "\"notes\":\"Early alert. Price touched the level and is pulling back. The candle has not closed.\""
     h += "}"
     alert(h, alert.freq_once_per_bar)
 
@@ -491,17 +658,11 @@ if lastBar
     if array.size(lv) > 0
         for i = 0 to array.size(lv) - 1
             isKey = i < nKey
-            c = isKey ? i_colKey : i < nKey + n4 ? i_colLine : i_col1H
+            c = isKey ? i_colKey : i < nKey + nDay ? i_colDay : i_colLine
             p = array.get(lv, i)
             array.push(drawnL, line.new(bar_index - 1, p, bar_index, p, extend=extend.both, color=c, width=isKey ? 1 : 2, style=isKey ? line.style_dashed : line.style_solid))
             if i_showLabels
                 array.push(drawnT, label.new(bar_index + 8, p, prettyNm(array.get(lvNm, i)), style=label.style_label_left, color=color.new(color.black, 100), textcolor=c, size=size.small))
-    if not i_alert1H and n1 > 0
-        for i = 0 to n1 - 1
-            p = array.get(lv1, i)
-            array.push(drawnL, line.new(bar_index - 1, p, bar_index, p, extend=extend.both, color=i_col1H, width=1, style=line.style_solid))
-            if i_showLabels
-                array.push(drawnT, label.new(bar_index + 8, p, prettyNm(array.get(lv1Nm, i)), style=label.style_label_left, color=color.new(color.black, 100), textcolor=i_col1H, size=size.small))
 
 tblPos = i_tblPos == "Bottom left" ? position.bottom_left : i_tblPos == "Top right" ? position.top_right : i_tblPos == "Top left" ? position.top_left : position.bottom_right
 var table tbl = table.new(tblPos, 2, 8, border_width=1)
@@ -528,7 +689,7 @@ if lastBar and i_showTable
     cell(0, 5, "Volume (" + str.tostring(i_volBars) + " bars)", fb)
     cell(1, 5, str.tostring(math.round(bullPct)) + "% buy / " + str.tostring(math.round(bearPct)) + "% sell", bullPct >= i_volPct ? gn : bearPct >= i_volPct ? rd : fb)
     cell(0, 7, "Levels drawn", fb)
-    cell(1, 7, str.tostring(nKey) + " key + " + str.tostring(n4) + " 4H + " + str.tostring(n1) + " 1H", fb)
+    cell(1, 7, str.tostring(nKey) + " key + " + str.tostring(nDay) + " daily + " + str.tostring(n4) + " 4H", fb)
     cell(0, 6, "This bar", fb)
     cell(1, 6, sigDir == 0 ? "no turn at a level" : (sigDir == 1 ? "LONG " : "SHORT ") + (sigType == "W" ? "wick" : "turn") + " · grade " + grade + (hoursOk ? "" : " · outside alert hours"), sigDir == 1 ? gn : sigDir == -1 ? rd : fb)
 

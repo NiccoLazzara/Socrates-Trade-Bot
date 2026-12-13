@@ -56,7 +56,7 @@ Be honest with the owner about this. Nothing here is proven.
 ## Open items
 
 - No live alert has yet proven the early alert, the new lines or the touched/near-miss message (changed 11-12 December, markets were closed).
-- The owner's 89 review answers are only on the home desktop (`review/data/review_answers_2026-12-11.json`, not in git).
+- The owner's 89 review answers are in `review/answers/review_answers_2026-12-11.json`. The review page itself keeps answers in the browser, so they do not load into it automatically.
 - Offered, not approved: a VIX-at-its-own-level check in the live indicator; rotating the webhook secret (it appeared in a screenshot); changing the `n8n_socrates` database password (it was pasted in chat).
 - Gold alerts are paused.
 - The owner looked at the paid "Bman Studios" indicator. It is invite-only, so its code cannot be read. Its three ideas (Lorentzian direction filter, breaker blocks, auto entry/stop/targets) could be rebuilt and tested here.

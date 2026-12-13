@@ -1,0 +1,538 @@
+{
+ "GC_20261021_2250_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T20:24:17.359Z"
+ },
+ "NQ_20261112_0720_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T20:25:09.548Z"
+ },
+ "NQ_20261016_1225_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T20:25:52.948Z"
+ },
+ "NQ_20261112_1225_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T20:26:34.761Z"
+ },
+ "NQ_20261118_1430_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T20:26:50.978Z"
+ },
+ "NQ_20261112_1515_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T20:27:04.139Z"
+ },
+ "NQ_20261020_0730_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T21:39:42.594Z"
+ },
+ "NQ_20261023_1135_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "Stop loss too close",
+  "at": "2026-12-09T21:42:39.183Z"
+ },
+ "NQ_20261103_1345_S": {
+  "d": "skip",
+  "reasons": [],
+  "note": "too tight of sl and tp",
+  "at": "2026-12-09T22:05:08.941Z"
+ },
+ "NQ_20261009_0855_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T21:44:02.821Z"
+ },
+ "NQ_20261028_0800_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T21:44:36.119Z"
+ },
+ "NQ_20261023_0635_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T21:45:53.025Z"
+ },
+ "NQ_20261029_0455_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T21:46:10.436Z"
+ },
+ "NQ_20261023_1250_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T21:46:38.060Z"
+ },
+ "NQ_20261019_0940_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T21:47:10.575Z"
+ },
+ "NQ_20261016_1510_L": {
+  "d": "take",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T21:47:50.790Z"
+ },
+ "NQ_20261020_1310_L": {
+  "d": "skip",
+  "reasons": [],
+  "note": "too tight of tp and stop",
+  "at": "2026-12-09T21:48:50.301Z"
+ },
+ "NQ_20261119_0400_L": {
+  "d": "skip",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T21:49:03.028Z"
+ },
+ "NQ_20261022_1555_L_W": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "Stop too close maybe? but bad time of day too",
+  "at": "2026-12-09T21:54:48.824Z"
+ },
+ "NQ_20261014_0850_L_W": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T22:01:45.391Z"
+ },
+ "NQ_20261029_1410_L_W": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "too tight of sl and tp",
+  "at": "2026-12-09T22:02:32.914Z"
+ },
+ "NQ_20261016_0830_L_W": {
+  "d": "skip",
+  "reasons": [],
+  "note": "too tight of sl and tp, would've taken short off prev day high before this trade",
+  "at": "2026-12-09T22:04:09.498Z"
+ },
+ "NQ_20261009_1425_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T22:04:45.526Z"
+ },
+ "NQ_20261029_0820_L_W": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T22:05:23.679Z"
+ },
+ "NQ_20261015_0355_L_W": {
+  "d": "skip",
+  "reasons": [],
+  "note": "too tight of sl and tp",
+  "at": "2026-12-09T22:06:15.665Z"
+ },
+ "NQ_20261130_0505_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "With it not being prime-time hours, would have made take profit a lot quicker and probably sold on that first leg or whatever.",
+  "at": "2026-12-09T22:37:46.001Z"
+ },
+ "NQ_20261203_0510_L_W": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "Would have taken it sooner as it's pushing up right at the monday high",
+  "at": "2026-12-09T22:40:03.884Z"
+ },
+ "NQ_20261030_0530_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "bad time to trade",
+  "at": "2026-12-09T22:40:52.419Z"
+ },
+ "NQ_20261020_0950_L_W": {
+  "d": "take",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T22:41:46.254Z"
+ },
+ "NQ_20261105_0500_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "Woud've taken it but stop loss is toop close - would've been good trade -",
+  "at": "2026-12-09T22:42:47.473Z"
+ },
+ "NQ_20261111_0930_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T22:43:26.390Z"
+ },
+ "NQ_20261119_1345_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "Probably would have taken it, but not loving the previous week low right below there, but still would have taken it.",
+  "at": "2026-12-09T22:44:20.850Z"
+ },
+ "NQ_20261005_1000_L_W": {
+  "d": "take",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T22:44:39.837Z"
+ },
+ "NQ_20261102_0445_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "I guess, number one, not a great time of day, but it just seems to be bouncing up and down on this level, using it as support and then resistance. I wouldn't be 100% sure which way to go with it, to be honest. Stop losses too close. 2",
+  "at": "2026-12-09T22:47:40.068Z"
+ },
+ "NQ_20261016_1345_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "Would have taken it, but would have needed it to be rated, as it's bouncing down off that level sooner and needs more. I guess take profit and stop loss seem tight too.",
+  "at": "2026-12-09T22:48:22.711Z"
+ },
+ "NQ_20261105_0610_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "Not showing a clear breakdown or breakthrough of the level. Just seems to be dancing around it too much.",
+  "at": "2026-12-09T22:49:07.774Z"
+ },
+ "NQ_20261104_0715_L": {
+  "d": "take",
+  "reasons": [],
+  "note": "Would need to take it right at the level. Seems like the take profit is right exactly where we would have entered.",
+  "at": "2026-12-09T22:49:46.598Z"
+ },
+ "NQ_20261125_1005_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "Still would have taken it. Maybe, if that's good enough profit, would have just manually taken profits, but overall, good trade. Manually would have taken profits when it started to bounce at that level.",
+  "at": "2026-12-09T22:50:37.489Z"
+ },
+ "NQ_20261021_0405_S": {
+  "d": "take",
+  "reasons": [
+   "clean"
+  ],
+  "note": "Perfect trade imo - not great time with mag7 closed but clear rejection and exactly where i would've put the tp",
+  "at": "2026-12-09T22:52:04.253Z"
+ },
+ "NQ_20261204_1045_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "not clear rejection but still would've taken it - vix seemed to be not moving exactly how we wanted and mag7 seems kindve stagnant but i still li9kely would've takne it though -- tp seems a little far though",
+  "at": "2026-12-09T22:53:41.904Z"
+ },
+ "NQ_20261015_1525_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "sl too close but still would've taken it and ignored sl / put it up a little bit higher",
+  "at": "2026-12-09T22:54:24.868Z"
+ },
+ "NQ_20261020_1500_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "Too many key levels, right? Just another key level right in, but right under the open entry, so I don't know what I would have done.",
+  "at": "2026-12-09T22:55:13.118Z"
+ },
+ "NQ_20261112_0915_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "Not a great time, and with that other key level right under the Monday high, I'm not sure if I would have taken that.",
+  "at": "2026-12-09T22:55:47.509Z"
+ },
+ "NQ_20261028_1310_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T22:55:59.038Z"
+ },
+ "NQ_20261008_1445_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "Would have probably taken it right before that bounce off the 4-hour line at 3864, preferably, and then sold at 31009. seems like slightly better entry for me",
+  "at": "2026-12-09T22:57:35.696Z"
+ },
+ "NQ_20261209_1320_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "Since that other key level is right there, I probably would have put the stop loss right above that other key level since it's so close.",
+  "at": "2026-12-09T22:58:22.679Z"
+ },
+ "NQ_20261204_1215_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-09T22:58:52.975Z"
+ },
+ "NQ_20261125_0925_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "I didn't like how it was kind of dancing above and then below that key pivotal point. I would have definitely traded the second time, where it got stopped off of shorted there, though. Once that wick closed, that green following wick closed like that, as a hammer wick or whatever it is.",
+  "at": "2026-12-10T03:22:49.356Z"
+ },
+ "NQ_20261022_1040_L": {
+  "d": "take",
+  "reasons": [],
+  "note": "TP and SL are too tight.",
+  "at": "2026-12-10T03:23:28.684Z"
+ },
+ "NQ_20261116_0955_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "struggleing to break above it for a few candels then clear rejection",
+  "at": "2026-12-10T03:24:22.500Z"
+ },
+ "NQ_20261113_0830_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "dancing acound the pivot level 4h line too much and missed the major move by the time the signal went - also the vix seemed to be super low at this signal time based on the chart you gave?",
+  "at": "2026-12-10T03:33:22.581Z"
+ },
+ "NQ_20261110_1220_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "would've propbalbly taken but stop loss seems tight",
+  "at": "2026-12-10T03:34:21.428Z"
+ },
+ "NQ_20261119_1330_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "tight levels and signal came in almost at tp",
+  "at": "2026-12-10T03:35:08.965Z"
+ },
+ "NQ_20261118_1005_S_W": {
+  "d": "take",
+  "reasons": [],
+  "note": "Would've probably taken profit earlier",
+  "at": "2026-12-10T03:36:56.347Z"
+ },
+ "NQ_20261130_1120_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "Probably would have taken profit sooner.",
+  "at": "2026-12-10T03:37:33.454Z"
+ },
+ "NQ_20261207_0405_L": {
+  "d": "take",
+  "reasons": [],
+  "note": "Dancing a lot on the key level, i would short at the tp too with the clear rejection",
+  "at": "2026-12-10T03:48:44.190Z"
+ },
+ "NQ_20261014_0635_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "Would've wwanted the signal and take the trade earlier thoug h",
+  "at": "2026-12-10T17:19:35.218Z"
+ },
+ "NQ_20261209_0520_L": {
+  "d": "take",
+  "reasons": [],
+  "note": "Great trade all around, showing good support without any candels closing beloe the line -",
+  "at": "2026-12-10T17:29:13.198Z"
+ },
+ "NQ_20261104_1030_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "Would have wanted to take the trade earlier, right with that immediate rejection. Don't love the 4-hour line right underneath, but overall, good trade. Would have maybe closed out at that first 4-hour line at 28,761, depending on what I was feeling.",
+  "at": "2026-12-10T17:29:52.080Z"
+ },
+ "NQ_20261204_1340_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "would want the signal on the wick going through it preferably",
+  "at": "2026-12-10T20:38:31.265Z"
+ },
+ "NQ_20261014_0545_L_W": {
+  "d": "take",
+  "reasons": [],
+  "note": "I would need to take it right on the wick when it wicks into that level, though, and starts to go up. I put my take profit at those key levels, like the 3799 or the one right below it.",
+  "at": "2026-12-10T20:39:18.683Z"
+ },
+ "NQ_20261111_0415_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "still would've taken it,but need the signal sooner",
+  "at": "2026-12-10T20:39:46.477Z"
+ },
+ "NQ_20261201_0940_L": {
+  "d": "take",
+  "reasons": [],
+  "note": "would've sold earlier - that seems like decent profit at the high of the recent range",
+  "at": "2026-12-10T21:10:01.030Z"
+ },
+ "NQ_20261204_0440_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "Would have made the trade, Ray, when it's rejecting off that level for the first time.",
+  "at": "2026-12-10T21:11:14.072Z"
+ },
+ "NQ_20261029_0540_L": {
+  "d": "take",
+  "reasons": [],
+  "note": "would want the signla right when it bounces off the level though",
+  "at": "2026-12-10T21:11:47.787Z"
+ },
+ "NQ_20261125_1420_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-10T21:11:54.904Z"
+ },
+ "NQ_20261028_1605_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "Need the signal, though, right? As it's pumping, touches the level, it starts to go down.",
+  "at": "2026-12-10T21:13:32.934Z"
+ },
+ "NQ_20261020_0515_L": {
+  "d": "take",
+  "reasons": [],
+  "note": "Again, I need the signal rate as it's popping off that level.",
+  "at": "2026-12-10T21:13:58.591Z"
+ },
+ "NQ_20261109_1015_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "clear bounc off the retest of that level",
+  "at": "2026-12-10T21:14:25.818Z"
+ },
+ "NQ_20261014_1055_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "both tp and sl are pretty tight",
+  "at": "2026-12-10T21:15:54.153Z"
+ },
+ "NQ_20261021_1000_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "clear rejection, need the signal right when the wick touches and then moves back below the level though",
+  "at": "2026-12-10T21:16:34.021Z"
+ },
+ "NQ_20261026_1040_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "I would want the signal right as it's bouncing off that key level, though.",
+  "at": "2026-12-10T21:18:34.831Z"
+ },
+ "NQ_20261103_0930_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "Would want the signal right as it's what goes through the level and then back up through it.",
+  "at": "2026-12-10T21:19:56.319Z"
+ },
+ "NQ_20261005_1335_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-10T21:20:43.235Z"
+ },
+ "NQ_20261130_1340_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "Dancing around the level with not a clear rejection or whatever",
+  "at": "2026-12-10T21:26:36.055Z"
+ },
+ "NQ_20261209_1010_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "Clear rejection off the level. Want the signal right on that candle where it's rejecting. Overall, good trade, I think.",
+  "at": "2026-12-10T21:27:09.789Z"
+ },
+ "NQ_20261209_1035_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-10T21:29:19.447Z"
+ },
+ "NQ_20261130_1145_L": {
+  "d": "take",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-10T21:31:11.345Z"
+ },
+ "NQ_20261204_1400_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "too tight",
+  "at": "2026-12-10T21:34:08.617Z"
+ },
+ "NQ_20261005_1250_S_W": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "didn't;t seem to touch the level at the",
+  "at": "2026-12-10T21:35:19.401Z"
+ },
+ "NQ_20261202_1545_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-10T21:35:23.849Z"
+ },
+ "NQ_20261102_0350_S": {
+  "d": "skip",
+  "reasons": [],
+  "note": "rnaging not moving much, dancing around the level",
+  "at": "2026-12-10T21:36:25.649Z"
+ },
+ "NQ_20261016_0855_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "too tight of levels",
+  "at": "2026-12-10T21:38:31.301Z"
+ },
+ "NQ_20261020_0620_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "good trade, already wicked through, clearly rejecting then i would've wanted the alert on the previous candle though",
+  "at": "2026-12-10T21:39:04.298Z"
+ },
+ "NQ_20261019_1525_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "good trade all around, clearly rejected and perfect exit point with enough room for good profit",
+  "at": "2026-12-10T21:39:41.573Z"
+ },
+ "NQ_20261105_0745_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "not great timing for a trade i guess",
+  "at": "2026-12-10T21:40:06.968Z"
+ },
+ "NQ_20261120_0345_S": {
+  "d": "take",
+  "reasons": [],
+  "note": "slwoly rejecting off it several candeles close rihgt under the level, perffect trade but just not great timing I guess",
+  "at": "2026-12-10T21:40:52.618Z"
+ },
+ "NQ_20261203_0640_L": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-10T21:41:05.379Z"
+ },
+ "GC_20261103_1645_S": {
+  "d": "unsure",
+  "reasons": [],
+  "note": "",
+  "at": "2026-12-11T05:57:33.709Z"
+ }
+}

@@ -1,0 +1,63 @@
+# Socrates trade bot — working notes for Claude
+
+Read this first. It is the handoff between computers and sessions. Last updated 13 December 2026.
+
+## Who you are working with
+
+- The owner is not technical. Be very straight to the point, plain language, step by step.
+- They trade MNQ (micro Nasdaq futures) by hand from Telegram alerts. They want to auto-trade eventually.
+- Never place trades, enter passwords or keys, or sign in for them. No personal investment advice.
+- Never print the n8n webhook secret (the `?token=` value). Hide tokens when showing workflow JSON.
+- Commit and push only when they ask.
+
+## What this is
+
+A decision-support tool that copies how the trader "Socrates Investments" trades: turns at marked levels.
+
+    TradingView indicator -> TradingView alert (webhook) -> n8n -> Supabase -> Telegram
+
+| Piece | Where |
+|---|---|
+| Indicator | `pine-scripts/socrates_levels_alerts_v1.pine`. On TradingView it is "Socrates Levels + Alerts v1.0", short name `SLA_v1`, under Indicators > Personal. Currently version 17. |
+| Live alert | TradingView alert on NQ1! 5-minute, condition `SLA_v1` + "Any alert() function call", all hours. Expires 8 January 2027 and must be renewed. |
+| n8n | Workflow "Socrates Alert Receiver v1" (id `OUvvB4vRI3Gl2Nec`). Repo copy: `n8n-workflows/socrates-alert-receiver.v1.json`. |
+| Database | Supabase project `yrjxafiqsydkkpehyzec`, table `socrates.alerts`. |
+| Review tool | `python review/build_review.py --cached` writes `review/review.html` (blind trade review, 60 days of Yahoo data). Mirrors the indicator's rules in Python, so change both together. |
+| Docs | `docs/levels-alerts.md` is the main one. Transcripts of his videos are in `docs/transcripts`. |
+
+## How to change things
+
+- **Indicator:** edit the `.pine` file, copy it to the clipboard, then in Chrome: Pine Editor > make sure "Socrates Levels + Alerts v1.0" is the open script > click the code > Ctrl+A, Ctrl+V, Ctrl+S > check the console says "saved". Do not overwrite the owner's other saved scripts.
+- **Alerts keep the version they were saved with.** After saving the script: Alerts panel > hover the `SLA_v1` row > gear > Condition dropdown > pick the newest `SLA_v1 ... vN` > Save. Check the row says Active.
+- **n8n:** the n8n connector cannot edit this workflow. Use Chrome: open the workflow, double-click the node, click the code, Ctrl+A, Ctrl+V, close the node, Publish, name the version, Publish.
+- **Pine gotchas:** v5; `and` does not short-circuit; `ta.*` calls must sit at the top level of a function.
+
+## How the indicator works now
+
+- **Levels:** 8 key levels (daily open, previous-day high/low, Monday high/low, weekly open, previous-week high/low) plus daily and 4-hour pivot lines.
+- **Pivot lines** follow his "Pivot to pivot" video: start left, candle-body turning points, later turns at the same price count as touches, a line needs 2 touches, wicks count only when bodies are not enough.
+- **Alerts:** E = early (during the candle, price touched a level and pulled back; silent, not graded). W = wick rejection at candle close. F = full turn at candle close. W and F are graded C/B/A/A+ by VIX, big tech and volume.
+- **Touch zone** is 0.10 x 1-hour ATR (about 13 points on Nasdaq). Entry alerts are held back when the close is more than 0.27 x 1-hour ATR past the level. Each message says "touched" or "near miss".
+- **Telegram:** C, B and early alerts arrive silently; A and A+ make a sound. Dollar figures are per MNQ contract.
+
+## What the testing has shown (60 days of Nasdaq, 5-minute)
+
+Be honest with the owner about this. Nothing here is proven.
+
+- Taking every signal is roughly break-even: about +0.1R per trade, margin of error about 0.2R.
+- Fake (shifted) levels did as well as the real ones, so the levels alone show no edge.
+- Grades are inverted in the data: C did better than A and A+.
+- The latest third of alerts lost money, which is why the lateness cap exists.
+- Requiring an exact touch of the line was consistently worse than allowing near misses.
+- Earlier entries (limit at the level, 1-minute triggers) tested at break-even or worse.
+- VIX turning at its own level looked good on 60 days (+0.36R) and failed on 2 years of hourly data.
+- The owner's own picks did well: 31 "Take" trades averaged +0.94R, "Unsure" lost. Their judgment is the edge so far.
+
+## Open items
+
+- No live alert has yet proven the early alert, the new lines or the touched/near-miss message (changed 11-12 December, markets were closed).
+- The owner's 89 review answers are only on the home desktop (`review/data/review_answers_2026-12-11.json`, not in git).
+- Offered, not approved: a VIX-at-its-own-level check in the live indicator; rotating the webhook secret (it appeared in a screenshot); changing the `n8n_socrates` database password (it was pasted in chat).
+- Gold alerts are paused.
+- The owner looked at the paid "Bman Studios" indicator. It is invite-only, so its code cannot be read. Its three ideas (Lorentzian direction filter, breaker blocks, auto entry/stop/targets) could be rebuilt and tested here.
+- Long-term goal: auto-trading. Not started. Topstep allows API bots; Apex is unclear.

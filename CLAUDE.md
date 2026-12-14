@@ -8,7 +8,8 @@ Read this first. It is the handoff between computers and sessions. Last updated 
 - They trade MNQ (micro Nasdaq futures) by hand from Telegram alerts. They want to auto-trade eventually.
 - Never place trades, enter passwords or keys, or sign in for them. No personal investment advice.
 - Never print the n8n webhook secret (the `?token=` value). Hide tokens when showing workflow JSON.
-- Commit and push only when they ask.
+- After any change (indicator, n8n, docs, review tool), update this file to match and commit + push to GitHub. The owner asked for this standing rule: GitHub is the handoff between computers.
+- Work from one computer at a time so the copies don't drift. From 13 December 2026, all work happens from the laptop. Run `git pull` before starting.
 
 ## What this is
 

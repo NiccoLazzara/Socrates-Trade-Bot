@@ -42,6 +42,13 @@ LATE_K = 0.27             # hold back alerts that close further than this past t
 WICK_PCT = 50.0           # early signal: rejection wick is at least this % of the candle
 FALLBACK_R = 2.0          # target when there is no level ahead
 MAX_HOLD = 288            # bars (24h) before a trade is called "timed out"
+# extra levels (Socrates' chart, Dec 2026): session open/high/low and 4H open / previous 4H high-low
+EXTRA_LEVELS: set = set()          # testing only: {"session", "4h"}; the live indicator has neither (tested 14 Dec 2026: no edge)
+EXTRA_SHIFT = 0.0                  # testing only: move the extra levels by this fraction of price
+# sessions in ET minutes from midnight: (name, start, end); a session that starts before
+# midnight and ends after it wraps (Asia). Open counts from the session start; high / low
+# count once the session has finished, until the same session finishes the next day.
+SESSIONS = [("Asia", 20 * 60, 0), ("London", 2 * 60, 5 * 60), ("New York", 9 * 60 + 30, 16 * 60)]
 BEFORE, AFTER = 150, 72   # bars shown before / after the entry
 
 MARKETS = {
@@ -280,6 +287,42 @@ def detect(key: str, raw: dict) -> tuple[dict, list[dict]]:
     pw_h = wk["h"].shift(1).reindex(week).to_numpy()
     pw_l = wk["l"].shift(1).reindex(week).to_numpy()
 
+    # extra levels: session open / high / low, 4H open and previous 4H high / low
+    extra = [[] for _ in range(n)]
+    if EXTRA_LEVELS:
+        oo, hh, ll = df["o"].to_numpy(), df["h"].to_numpy(), df["l"].to_numpy()
+        em_all = (df.index.hour * 60 + df.index.minute).to_numpy()
+        if "session" in EXTRA_LEVELS:
+            for nm, s0, s1 in SESSIONS:
+                s1 = s1 or 1440
+                inside = (em_all >= s0) & (em_all < s1) if s0 < s1 else (em_all >= s0) | (em_all < s1)
+                active, cur_o, cur_h, cur_l, last_o, done_h, done_l = False, None, None, None, None, None, None
+                for i in range(n):
+                    if inside[i]:
+                        if not active:
+                            active, cur_o, cur_h, cur_l = True, oo[i], hh[i], ll[i]
+                            last_o = cur_o
+                        else:
+                            cur_h, cur_l = max(cur_h, hh[i]), min(cur_l, ll[i])
+                    elif active:
+                        active, done_h, done_l = False, cur_h, cur_l
+                    if last_o is not None:
+                        extra[i].append((last_o, f"{nm} open"))
+                    if done_h is not None:
+                        extra[i] += [(done_h, f"{nm} high"), (done_l, f"{nm} low")]
+        if "4h" in EXTRA_LEVELS:
+            b4 = resample(df, w.floor("4h"))
+            key4 = w.floor("4h")
+            o4 = b4["o"].reindex(key4).to_numpy()
+            ph4 = b4["h"].shift(1).reindex(key4).to_numpy()
+            pl4 = b4["l"].shift(1).reindex(key4).to_numpy()
+            for i in range(n):
+                extra[i].append((o4[i], "4H open"))
+                if not math.isnan(ph4[i]):
+                    extra[i] += [(ph4[i], "prev 4H high"), (pl4[i], "prev 4H low")]
+        if EXTRA_SHIFT:
+            extra = [[(p * (1 + EXTRA_SHIFT), nm) for p, nm in e] for e in extra]
+
     # 1H ATR of the last finished hour
     a1 = rma_atr(h1).shift(1)
     a1.index = h1.index.tz_localize(None)
@@ -344,6 +387,7 @@ def detect(key: str, raw: dict) -> tuple[dict, list[dict]]:
         levels = [(d_open[i], "daily open", 1), (pd_h[i], "prev-day high", 1), (pd_l[i], "prev-day low", 1),
                   (mon_h[i], "Monday high", 1), (mon_l[i], "Monday low", 1), (w_open[i], "weekly open", 1),
                   (pw_h[i], "prev-week high", 1), (pw_l[i], "prev-week low", 1)]
+        levels += [(p, nm_, 2) for p, nm_ in extra[i]]   # isKey 2 = extra level
         levels = [x_ for x_ in levels if not math.isnan(x_[0])]
         dls = dl[dl_i[i]][1] if dl_i[i] >= 0 else []
         levels += [(p, f"Daily line ({t} touch{'' if t == 1 else 'es'})", 0) for p, t in dls]
@@ -484,7 +528,7 @@ def main() -> None:
     out.write_text(html, encoding="utf-8")
 
     print(f"\n{len(review)} setups to review, {payload['heldBack']} held back for testing")
-    flat["src"] = np.where(flat["isKey"] == 0, "4H line", "key level")
+    flat["src"] = np.select([flat["isKey"] == 0, flat["isKey"] == 2], ["4H line", "session/4H level"], "key level")
     print(flat.groupby(["sym", "src", "kind"])["R"].agg(["count", "mean", "sum"]).round(2).to_string())
     print(flat.groupby(["sym", "kind", "grade"])["R"].agg(["count", "mean", "sum"]).round(2).to_string())
     print(f"\nWrote {out}  ({out.stat().st_size / 1e6:.1f} MB)")

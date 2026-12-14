@@ -1,6 +1,6 @@
 # Socrates trade bot — working notes for Claude
 
-Read this first. It is the handoff between computers and sessions. Last updated 13 December 2026.
+Read this first. It is the handoff between computers and sessions. Last updated 14 December 2026.
 
 ## Who you are working with
 
@@ -62,6 +62,7 @@ Be honest with the owner about this. Nothing here is proven.
 - Requiring an exact touch of the line was consistently worse than allowing near misses.
 - Earlier entries (limit at the level, 1-minute triggers) tested at break-even or worse.
 - VIX turning at its own level looked good on 60 days (+0.36R) and failed on 2 years of hourly data.
+- Session and 4H levels (tested 14 Dec 2026, NQ 60 days): Asia/London/New York open-high-low plus 4H open and previous 4H high/low. Adding them took alerts from 666 to 1,617 and the average fell from +0.10R to +0.02R. Alerts at the new levels averaged +0.04R (margin 0.08); the same levels moved 0.3-0.6% did as well. No edge, so they are not in the indicator. Turn on with `EXTRA_LEVELS = {"session", "4h"}` in `review/build_review.py` to re-test.
 - The owner's own picks did well: 31 "Take" trades averaged +0.94R, "Unsure" lost. Their judgment is the edge so far.
 
 ## Open items
@@ -70,6 +71,7 @@ Be honest with the owner about this. Nothing here is proven.
 - The owner's 89 review answers are in `review/answers/review_answers_2026-12-11.json`. The review page itself keeps answers in the browser, so they do not load into it automatically.
 - Offered, not approved: a VIX-at-its-own-level check in the live indicator; rotating the webhook secret (it appeared in a screenshot); changing the `n8n_socrates` database password (it was pasted in chat).
 - Gold alerts are paused.
+- **His session/4H level labels** ("Asia High", "London Open", "4H Open", "Prev 4H Low"...) come from Spaceman's Key Levels with its 4H and FX Sessions options switched on. His Short wZ9wBPM3dto: he traded NQ off the **VIX** breaking and retesting its previous 4H low. Live stream HZurTBZU_9E (1 Dec 2026): main levels are hand-drawn daily pivots, entries confirmed by NVDA/AAPL and the VIX, plus the 10:00 ET shift (first 4H close after the US open). Not yet tested: the VIX previous-4H-low trigger.
 - **Monday levels lag a day (found 13 Dec):** `f_monday()` takes `[1]`, so during Monday's own session (from Sunday 18:00 ET) `SLA_v1` still shows *last* week's Monday high/low. Spaceman shows this Monday's range as it forms. Example: Sunday night 13 Dec, SLA monday low = 26,374.75 (Mon 7 Dec low, checked against Yahoo), while Spaceman showed about 26,330-26,345. From Tuesday on, both agree. This affects alerts during Mondays too. Fix offered to the owner: on Mondays, use the forming range or skip Monday levels. If changed, update `review/build_review.py` to match and move the live alert to the new version.
 - The owner looked at the paid "Bman Studios" indicator. It is invite-only, so its code cannot be read. Its three ideas (Lorentzian direction filter, breaker blocks, auto entry/stop/targets) could be rebuilt and tested here.
 - Long-term goal: auto-trading. Not started. Topstep allows API bots; Apex is unclear.

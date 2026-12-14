@@ -26,7 +26,9 @@ A decision-support tool that copies how the trader "Socrates Investments" trades
 | Review tool | `python review/build_review.py --cached` writes `review/review.html` (blind trade review, 60 days of Yahoo data). Mirrors the indicator's rules in Python, so change both together. |
 | Docs | `docs/levels-alerts.md` is the main one. Transcripts of his videos are in `docs/transcripts`. |
 
-**Chart layout (checked 13 Dec 2026):** the only saved layout is "Unnamed": 5 stacked charts (TSLA 1m, NVDA, GOOGL, AAPL, VIX, all 5m), solid black background on all. There is **no NQ/MNQ chart in it**, though the live alert runs on NQ1! regardless (alerts run on TradingView's servers). `SLA_v1` is on TSLA and VIX at v17; the NVDA chart still has the old v5.
+**Chart layout (checked 13 Dec 2026):** the only saved layout is "Unnamed": 5 stacked charts (TSLA 1m, NVDA, GOOGL, AAPL, VIX, all 5m), solid black background on all. Per the owner, those 5 carry **only** "Key Levels SpacemanBTC IDWM" (everything else removed 13 Dec). The owner trades from a separate MNQ1! 5m chart (Chrome tab + phone) with Spaceman's Key Levels and `SLA_v1`. The live alert runs on NQ1! on TradingView's servers, whatever the charts show.
+
+**Why Socrates key levels seem missing on the MNQ chart:** `SLA_v1` draws the 8 key levels as thin aqua dashed lines, labelled 8 bars right of the last candle. Spaceman draws the same levels (Monday high/low, daily/weekly open, previous day/week) at the same prices in thicker white/yellow lines, on top. So Socrates' lines are hidden underneath. Its 4H lines (blue, solid) and daily pivot lines (red) don't overlap, which is why only those show.
 
 **Checking the pipeline:** the n8n MCP can't read this workflow (MCP access is off for it). Query `socrates.alerts` instead: `delivered_to_telegram` and `telegram_message_id` show the Telegram send.
 

@@ -19,16 +19,20 @@ A decision-support tool that copies how the trader "Socrates Investments" trades
 
 | Piece | Where |
 |---|---|
-| Indicator | `pine-scripts/socrates_levels_alerts_v1.pine`. On TradingView it is "Socrates Levels + Alerts v1.0", short name `SLA_v1`, under Indicators > Personal. Currently version 17. |
+| Indicator | `pine-scripts/socrates_levels_alerts_v1.pine`. On TradingView it is "Socrates Levels + Alerts v1.0", short name `SLA_v1`, under Indicators > Personal. Currently version 20 (same code as v17; the live alert is on v17). Three older "Socrates Confluence Alert Engine" scripts from May 2026 are also saved; ignore them. |
 | Live alert | TradingView alert on NQ1! 5-minute, condition `SLA_v1` + "Any alert() function call", all hours. Expires 8 January 2027 and must be renewed. |
 | n8n | Workflow "Socrates Alert Receiver v1" (id `OUvvB4vRI3Gl2Nec`). Repo copy: `n8n-workflows/socrates-alert-receiver.v1.json`. |
 | Database | Supabase project `yrjxafiqsydkkpehyzec`, table `socrates.alerts`. |
 | Review tool | `python review/build_review.py --cached` writes `review/review.html` (blind trade review, 60 days of Yahoo data). Mirrors the indicator's rules in Python, so change both together. |
 | Docs | `docs/levels-alerts.md` is the main one. Transcripts of his videos are in `docs/transcripts`. |
 
-**Chart layout (checked 13 Dec 2026):** the only saved layout is "Unnamed": 5 stacked charts (TSLA 1m, NVDA, GOOGL, AAPL, VIX, all 5m), solid black background on all. Per the owner, those 5 carry **only** "Key Levels SpacemanBTC IDWM" (everything else removed 13 Dec). The owner trades from a separate MNQ1! 5m chart (Chrome tab + phone) with Spaceman's Key Levels and `SLA_v1`. The live alert runs on NQ1! on TradingView's servers, whatever the charts show.
+**Chart layouts (set up 13 Dec 2026), both named "Unnamed":**
+- `chart/pD4pLZio`: 5 stacked charts (TSLA 1m, NVDA, GOOGL, AAPL, VIX, all 5m), solid black background. Only "Key Levels SpacemanBTC IDWM" is **shown**. Every other indicator is kept but **hidden** (eye icon), per the owner: Santis, VWAP AA, PO3, LuxAlgo S&D, Key Levels, ICT Killzones, EMAs, VWAP, and old `SLA_v1` copies (NVDA's is still v5).
+- `chart/NhupSCa8`: MNQ1! 5m, the chart the owner trades from. Dark theme, "Scale price chart only" on (otherwise far-away level lines squash the candles). Shown: `SLA_v1` (latest), Spaceman's Key Levels, Volume. Hidden: Santis, VWAP AA, PO3, LuxAlgo S&D, Key Levels.
+- Indicator template "Socrates full set" (from the TSLA chart) holds that whole set with settings. Applying it replaces a chart's indicators. Re-add `SLA_v1` fresh from the Pine Editor afterwards, because the template's copy is pinned to v17.
+- The live alert runs on NQ1! on TradingView's servers, whatever the charts show.
 
-**Why Socrates key levels seem missing on the MNQ chart:** `SLA_v1` draws the 8 key levels as thin aqua dashed lines, labelled 8 bars right of the last candle. Spaceman draws the same levels (Monday high/low, daily/weekly open, previous day/week) at the same prices in thicker white/yellow lines, on top. So Socrates' lines are hidden underneath. Its 4H lines (blue, solid) and daily pivot lines (red) don't overlap, which is why only those show.
+**Socrates vs Spaceman key levels:** `SLA_v1` draws the 8 key levels as thin aqua dashed lines, labelled 8 bars right of the last candle. Spaceman draws the same levels at the same prices in thicker lines, on top, so Socrates' copies are hard to see. On 13 Dec I tried thick solid pink lines (v18/v19). The owner couldn't read the labels (the line ran through the text), so it was reverted: **v20 is byte-identical to v17**, and the repo matches. If this comes up again, keep the labels readable (e.g. a thin line, labels off the line).
 
 **Checking the pipeline:** the n8n MCP can't read this workflow (MCP access is off for it). Query `socrates.alerts` instead: `delivered_to_telegram` and `telegram_message_id` show the Telegram send.
 

@@ -26,6 +26,10 @@ A decision-support tool that copies how the trader "Socrates Investments" trades
 | Review tool | `python review/build_review.py --cached` writes `review/review.html` (blind trade review, 60 days of Yahoo data). Mirrors the indicator's rules in Python, so change both together. |
 | Docs | `docs/levels-alerts.md` is the main one. Transcripts of his videos are in `docs/transcripts`. |
 
+**Chart layout (checked 13 Dec 2026):** the only saved layout is "Unnamed": 5 stacked charts (TSLA 1m, NVDA, GOOGL, AAPL, VIX, all 5m), solid black background on all. There is **no NQ/MNQ chart in it**, though the live alert runs on NQ1! regardless (alerts run on TradingView's servers). `SLA_v1` is on TSLA and VIX at v17; the NVDA chart still has the old v5.
+
+**Checking the pipeline:** the n8n MCP can't read this workflow (MCP access is off for it). Query `socrates.alerts` instead: `delivered_to_telegram` and `telegram_message_id` show the Telegram send.
+
 ## How to change things
 
 - **Indicator:** edit the `.pine` file, copy it to the clipboard, then in Chrome: Pine Editor > make sure "Socrates Levels + Alerts v1.0" is the open script > click the code > Ctrl+A, Ctrl+V, Ctrl+S > check the console says "saved". Do not overwrite the owner's other saved scripts.
@@ -56,7 +60,7 @@ Be honest with the owner about this. Nothing here is proven.
 
 ## Open items
 
-- No live alert has yet proven the early alert, the new lines or the touched/near-miss message (changed 11-12 December, markets were closed).
+- The early alert is proven live: an E alert (grade B short, 26,456) fired at the 13 December 18:00 ET open and reached Telegram. The new lines and the touched/near-miss message are not yet confirmed by eye.
 - The owner's 89 review answers are in `review/answers/review_answers_2026-12-11.json`. The review page itself keeps answers in the browser, so they do not load into it automatically.
 - Offered, not approved: a VIX-at-its-own-level check in the live indicator; rotating the webhook secret (it appeared in a screenshot); changing the `n8n_socrates` database password (it was pasted in chat).
 - Gold alerts are paused.
